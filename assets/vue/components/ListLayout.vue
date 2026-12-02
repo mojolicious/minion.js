@@ -50,8 +50,8 @@
 </template>
 
 <script>
-import PaginationLinks from './PaginationLinks.vue';
 import {formatFilter, parseFilter} from '../helpers/filter.js';
+import PaginationLinks from './PaginationLinks.vue';
 
 export default {
   name: 'ListLayout',

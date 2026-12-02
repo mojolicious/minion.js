@@ -80,13 +80,13 @@
 </template>
 
 <script>
-import store from './store.js';
 import black2x from '../images/logo-black-2x.png';
 import black from '../images/logo-black.png';
 import white2x from '../images/logo-white-2x.png';
 import white from '../images/logo-white.png';
 import ToastNotifier from './components/ToastNotifier.vue';
 import {getData} from './helpers/api.js';
+import store from './store.js';
 
 export default {
   name: 'MinionApp',

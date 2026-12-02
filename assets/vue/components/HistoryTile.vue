@@ -62,8 +62,8 @@
 </template>
 
 <script>
-import ChartTooltip from './ChartTooltip.vue';
 import {getData} from '../helpers/api.js';
+import ChartTooltip from './ChartTooltip.vue';
 import dayjs from 'dayjs';
 
 export default {
