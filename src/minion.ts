@@ -264,7 +264,7 @@ export default class Minion {
   }
 
   /**
-   * Repair worker registry and job queue if necessary.
+   * Repair worker registry, job queue and locks if necessary.
    */
   async repair(): Promise<void> {
     await this.backend.repair();

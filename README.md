@@ -737,7 +737,9 @@ Worker processes started with `minion-worker` stop gracefully after finishing th
 `INT` signal.
 
 You can also add an admin ui to your application by loading `minionAdminPlugin`, to manage jobs, locks, schedules and
-workers. Just make sure to secure access before making your application publicly accessible.
+workers. Just make sure to secure access before making your application publicly accessible. Actions in the admin ui
+are protected against CSRF attacks with a token stored in the session, so you should also set your own `app.secrets`
+for signed cookies.
 
 ```js
 import {minionPlugin, minionAdminPlugin} from '@minionjs/core';
@@ -777,6 +779,24 @@ All you need is Node.js 22.18.0 (or newer).
 
 ```
 $ npm install @minionjs/core
+```
+
+## Development
+
+The admin ui is a [Vue.js](https://vuejs.org) app in `assets`, which gets built with [Vite](https://vite.dev) into
+`vendor/public/minion/app`. Built files are not committed to the repository, they are generated automatically before
+tests and when publishing the package.
+
+```
+$ npm run build:assets
+```
+
+Use `npm run watch:assets` to rebuild automatically and `npm run lint` to check your code style. The admin ui also has
+its own browser tests, which require a PostgreSQL database and [Playwright](https://playwright.dev).
+
+```
+$ npx playwright install chromium
+$ TEST_ONLINE=postgresql://postgres@/test npm run test:ui
 ```
 
 ## Support

@@ -9,6 +9,7 @@ trap 'rm -rf "$dir"' EXIT
 npm run clean
 npm run build
 npm pack --pack-destination "$dir"
+tar -tzf "$dir"/minionjs-core-*.tgz | grep -q 'package/vendor/public/minion/app/minion.js'
 
 cp test/support/package/app.js test/support/package/app.ts test/support/package/tsconfig.json "$dir"
 cd "$dir"

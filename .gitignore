@@ -4,3 +4,4 @@ coverage
 .nyc_output
 .tap
 /lib
+/vendor/public/minion/app

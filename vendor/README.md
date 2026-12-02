@@ -10,37 +10,43 @@ Licensed under the [CC-SA License, Version 4.0](http://creativecommons.org/licen
 
 * Bootstrap
 
-  Copyright (C) 2011-2021 The Bootstrap Authors.
+  Copyright (C) 2011-2026 The Bootstrap Authors.
 
 Licensed under the [MIT License](http://creativecommons.org/licenses/MIT).
 
-* jQuery
+* Popper
 
-  Copyright (C) jQuery Foundation.
-
-Licensed under the [MIT License](http://creativecommons.org/licenses/MIT).
-
-* D3.js
-
-  Copyright (C) 2010-2016, Michael Bostock.
-
-Licensed under the [3-Clause BSD License](https://opensource.org/licenses/BSD-3-Clause).
-
-* epoch.js
-
-  Copyright (C) 2014 Fastly, Inc.
+  Copyright (C) 2019 Federico Zivolo.
 
 Licensed under the [MIT License](http://creativecommons.org/licenses/MIT).
 
 * Font Awesome
 
-  Copyright (C) Dave Gandy.
+  Copyright (C) Fonticons, Inc.
 
-Licensed under the [MIT License](http://creativecommons.org/licenses/MIT), and the
-[SIL OFL 1.1](http://scripts.sil.org/OFL).
+Licensed under the [CC BY 4.0 License](https://creativecommons.org/licenses/by/4.0/), the
+[SIL OFL 1.1](http://scripts.sil.org/OFL), and the [MIT License](http://creativecommons.org/licenses/MIT).
 
-* moment.js
+* Vue.js
 
-  Copyright (C) JS Foundation and other contributors.
+  Copyright (C) 2018-present, Yuxi (Evan) You.
+
+Licensed under the [MIT License](http://creativecommons.org/licenses/MIT).
+
+* Vue Router
+
+  Copyright (C) 2019-present, Eduardo San Martin Morote.
+
+Licensed under the [MIT License](http://creativecommons.org/licenses/MIT).
+
+* Day.js
+
+  Copyright (C) 2018-present, iamkun.
+
+Licensed under the [MIT License](http://creativecommons.org/licenses/MIT).
+
+* js-yaml
+
+  Copyright (C) 2011-2015, Vitaly Puzrin.
 
 Licensed under the [MIT License](http://creativecommons.org/licenses/MIT).

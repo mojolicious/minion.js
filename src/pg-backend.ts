@@ -70,10 +70,6 @@ interface JobWithMissingWorkerResult {
   retries: number;
 }
 
-interface ListJobsResult extends JobInfo {
-  total: number;
-}
-
 interface ListLockResult extends LockInfo {
   total: number;
 }
@@ -261,20 +257,16 @@ export class PgBackend {
    * Get history information for job queue.
    */
   async history(): Promise<MinionHistory> {
+    // One index range scan per hour, instead of computing and grouping EXTRACT() for millions of rows
     const results = await this.pg.query<DailyHistory>`
-      SELECT EXTRACT(EPOCH FROM ts) AS epoch, COALESCE(failed_jobs, 0) AS failed_jobs,
-        COALESCE(finished_jobs, 0) AS finished_jobs
-      FROM (
-        SELECT EXTRACT (DAY FROM finished) AS day, EXTRACT(HOUR FROM finished) AS hour,
-          COUNT(*) FILTER (WHERE state = 'failed') AS failed_jobs,
+      SELECT EXTRACT(EPOCH FROM ts) AS epoch, j.failed_jobs, j.finished_jobs
+      FROM GENERATE_SERIES(NOW() - INTERVAL '23 hour', NOW(), '1 hour') AS ts, LATERAL (
+        SELECT COUNT(*) FILTER (WHERE state = 'failed') AS failed_jobs,
           COUNT(*) FILTER (WHERE state = 'finished') AS finished_jobs
         FROM minion_jobs
-        WHERE finished > NOW() - INTERVAL '23 hours'
-        GROUP BY day, hour
-      ) AS j RIGHT OUTER JOIN (
-        SELECT *
-        FROM GENERATE_SERIES(NOW() - INTERVAL '23 hour', NOW(), '1 hour') AS ts
-      ) AS s ON EXTRACT(HOUR FROM ts) = j.hour AND EXTRACT(DAY FROM ts) = j.day
+        WHERE finished > GREATEST(DATE_TRUNC('hour', ts), NOW() - INTERVAL '23 hours')
+          AND finished < DATE_TRUNC('hour', ts) + INTERVAL '1 hour'
+      ) AS j
       ORDER BY epoch ASC
     `;
     return {daily: results};
@@ -284,29 +276,30 @@ export class PgBackend {
    * Returns the information about jobs in batches.
    */
   async listJobs(offset: number, limit: number, options: ListJobsOptions = {}): Promise<JobList> {
-    const results = await this.pg.rawQuery<ListJobsResult>(
+    // Counting in a separate query, a window function over the whole table would have to materialize every matching row
+    // with all its columns before the limit applies
+    const where = `(id < $1 OR $1 IS NULL) AND (id = ANY ($2) OR $2 IS NULL) AND (notes ? ANY ($3) OR $3 IS NULL)
+      AND (queue = ANY ($4) OR $4 IS null) AND (state = ANY ($5) OR $5 IS NULL) AND (task = ANY ($6) OR $6 IS NULL)
+      AND (state != 'inactive' OR expires IS null OR expires > NOW())`;
+    const values = [options.before, options.ids, options.notes, options.queues, options.states, options.tasks];
+
+    const jobs = await this.pg.rawQuery<JobInfo>(
       `
         SELECT id, args, attempts, ARRAY(SELECT id FROM minion_jobs WHERE parents @> ARRAY[j.id]) AS children, created,
           delayed, expires, finished, lax, notes, parents, priority, queue, result, retried, retries, started, state,
-          task, now() AS time, COUNT(*) OVER() AS total, worker
-        FROM minion_jobs AS j
-        WHERE (id < $1 OR $1 IS NULL) AND (id = ANY ($2) OR $2 IS NULL) AND (notes ? ANY ($3) OR $3 IS NULL)
-          AND (queue = ANY ($4) OR $4 IS null) AND (state = ANY ($5) OR $5 IS NULL) AND (task = ANY ($6) OR $6 IS NULL)
-          AND (state != 'inactive' OR expires IS null OR expires > NOW())
-        ORDER BY id DESC
-        LIMIT $7 OFFSET $8
+          task, now() AS time, worker
+        FROM minion_jobs AS j WHERE ${where} ORDER BY id DESC LIMIT $7 OFFSET $8
       `,
-      options.before,
-      options.ids,
-      options.notes,
-      options.queues,
-      options.states,
-      options.tasks,
+      ...values,
       limit,
       offset
     );
+    const count = await this.pg.rawQuery<{count: number}>(
+      `SELECT COUNT(*) FROM minion_jobs AS j WHERE ${where}`,
+      ...values
+    );
 
-    return {total: removeTotal(results), jobs: results};
+    return {total: count.first.count, jobs};
   }
 
   /**
@@ -353,14 +346,16 @@ export class PgBackend {
    * Returns information about workers in batches.
    */
   async listWorkers(offset: number, limit: number, options: ListWorkersOptions = {}): Promise<WorkerList> {
+    // Active jobs are collected in one pass, a subquery per worker would scan all active jobs again for every worker
     const results = await this.pg.rawQuery<ListWorkersResult>(
       `
-        SELECT id, notified, ARRAY(
-            SELECT id FROM minion_jobs WHERE state = 'active' AND worker = minion_workers.id
-        ) AS jobs, host, pid, status, started, COUNT(*) OVER() AS total
-        FROM minion_workers
-        WHERE (id < $1 OR $1 IS NULL)  AND (id = ANY ($2) OR $2 IS NULL)
-        ORDER BY id DESC LIMIT $3 OFFSET $4
+        SELECT w.id, w.notified, COALESCE(j.jobs, '{}') AS jobs, w.host, w.pid, w.status, w.started,
+          COUNT(*) OVER() AS total
+        FROM minion_workers w LEFT JOIN (
+          SELECT worker, ARRAY_AGG(id ORDER BY id) AS jobs FROM minion_jobs WHERE state = 'active' GROUP BY worker
+        ) j ON j.worker = w.id
+        WHERE (w.id < $1 OR $1 IS NULL) AND (w.id = ANY ($2) OR $2 IS NULL)
+        ORDER BY w.id DESC LIMIT $3 OFFSET $4
       `,
       options.before,
       options.ids,
@@ -434,7 +429,7 @@ export class PgBackend {
   }
 
   /**
-   * Repair worker registry and job queue if necessary.
+   * Repair worker registry, job queue and locks if necessary.
    */
   async repair(): Promise<void> {
     const pg = this.pg;
@@ -447,16 +442,18 @@ export class PgBackend {
 
     // Old jobs
     await pg.query`
-      DELETE FROM minion_jobs
-      WHERE id IN (
-        SELECT id FROM minion_jobs
-        WHERE state = 'finished' AND finished <= NOW() - INTERVAL '1 millisecond' * ${minion.removeAfter}
-        EXCEPT SELECT unnest(parents) AS id FROM minion_jobs WHERE state != 'finished'
+      DELETE FROM minion_jobs AS j
+      WHERE state = 'finished' AND finished <= NOW() - INTERVAL '1 millisecond' * ${minion.removeAfter} AND NOT EXISTS (
+        SELECT 1 FROM (SELECT unnest(parents) AS id FROM minion_jobs WHERE state != 'finished' AND parents <> '{}') AS p
+        WHERE p.id = j.id
       )
     `;
 
     // Expired jobs
     await pg.query`DELETE FROM minion_jobs WHERE state = 'inactive' AND expires <= NOW()`;
+
+    // Expired locks (lock() only cleans up names that get locked again)
+    await pg.query`DELETE FROM minion_locks WHERE expires <= NOW()`;
 
     // Jobs with missing worker (can be retried)
     const jobs = await pg.query<JobWithMissingWorkerResult>`
@@ -573,20 +570,23 @@ export class PgBackend {
    */
   async stats(): Promise<MinionStats> {
     const results = await this.pg.query<MinionStats>`
-      SELECT
-        (SELECT COUNT(*) FROM minion_jobs WHERE state = 'inactive' AND (expires IS NULL OR expires > NOW()))
-          AS inactive_jobs,
-        (SELECT COUNT(*) FROM minion_jobs WHERE state = 'active') AS active_jobs,
-        (SELECT COUNT(*) FROM minion_jobs WHERE state = 'failed') AS failed_jobs,
-        (SELECT COUNT(*) FROM minion_jobs WHERE state = 'finished') AS finished_jobs,
-        (SELECT COUNT(*) FROM minion_jobs WHERE state = 'inactive' AND delayed > NOW()) AS delayed_jobs,
+      SELECT j.*,
         (SELECT COUNT(*) FROM minion_locks WHERE expires > NOW()) AS active_locks,
         (SELECT COUNT(*) FROM minion_schedules WHERE NOT paused) AS schedules,
         (SELECT COUNT(*) FROM minion_schedules WHERE paused) AS inactive_schedules,
-        (SELECT COUNT(DISTINCT worker) FROM minion_jobs mj WHERE state = 'active') AS active_workers,
+        (SELECT COUNT(DISTINCT worker) FROM minion_jobs WHERE state = 'active') AS active_workers,
         (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM minion_jobs_id_seq) AS enqueued_jobs,
         (SELECT COUNT(*) FROM minion_workers) AS workers,
         EXTRACT(EPOCH FROM NOW() - PG_POSTMASTER_START_TIME()) AS uptime
+      FROM (
+        -- One pass over all jobs, COUNT(DISTINCT) stays outside because it would prevent a parallel scan
+        SELECT COUNT(*) FILTER (WHERE state = 'inactive' AND (expires IS NULL OR expires > NOW())) AS inactive_jobs,
+          COUNT(*) FILTER (WHERE state = 'active') AS active_jobs,
+          COUNT(*) FILTER (WHERE state = 'failed') AS failed_jobs,
+          COUNT(*) FILTER (WHERE state = 'finished') AS finished_jobs,
+          COUNT(*) FILTER (WHERE state = 'inactive' AND delayed > NOW()) AS delayed_jobs
+        FROM minion_jobs
+      ) AS j
     `;
 
     const stats = results.first;

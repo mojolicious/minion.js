@@ -22,11 +22,11 @@ t.test('PostgreSQL backend', skip, async t => {
   });
 
   await t.test('Migrate up and down', async t => {
-    t.equal(await minion.backend.pg.migrations.active(), 25);
+    t.equal(await minion.backend.pg.migrations.active(), 26);
     await minion.backend.pg.migrations.migrate(0);
     t.equal(await minion.backend.pg.migrations.active(), 0);
     await minion.backend.pg.migrations.migrate();
-    t.equal(await minion.backend.pg.migrations.active(), 25);
+    t.equal(await minion.backend.pg.migrations.active(), 26);
     t.equal(minion.backend.name, 'Pg');
   });
 
@@ -348,6 +348,7 @@ t.test('PostgreSQL backend', skip, async t => {
     t.ok(!(await minion.unlock('foo')));
     t.ok(await minion.lock('foo', 3600000, {limit: 1}));
     t.ok(!(await minion.lock('foo', 3600000, {limit: 1})));
+    t.ok(!(await minion.lock('neg', 3600000, {limit: -1})));
   });
 
   await t.test('Shared lock', async t => {
@@ -402,6 +403,21 @@ t.test('PostgreSQL backend', skip, async t => {
     await minion.unlock('test');
     t.equal((await minion.stats()).active_locks, 0);
     t.same((await minion.backend.listLocks(0, 10)).total, 0);
+  });
+
+  await t.test('Expired locks are cleaned up', async t => {
+    const pg = minion.backend.pg;
+    const count = async name =>
+      (await pg.query`SELECT COUNT(*) AS count FROM minion_locks WHERE name = ${name}`).first.count;
+    await pg.query`INSERT INTO minion_locks (name, expires) VALUES ('clean1', NOW() - INTERVAL '1 second')`;
+    await pg.query`INSERT INTO minion_locks (name, expires) VALUES ('clean2', NOW() - INTERVAL '1 second')`;
+    t.ok(await minion.lock('clean1', 3600000));
+    t.equal(await count('clean1'), 1);
+    t.equal(await count('clean2'), 1);
+    await minion.repair();
+    t.equal(await count('clean2'), 0);
+    t.equal(await count('clean1'), 1);
+    t.ok(await minion.unlock('clean1'));
   });
 
   await t.test('Reset (locks)', async t => {

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en" data-bs-theme="<%= theme %>">
+  <head>
+    <title>Minion</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="<%= ctx.urlForFile('minion/app/minion.css', {query: {v: config.version}}) %>">
+    <script type="module" src="<%= ctx.urlForFile('minion/app/minion.js', {query: {v: config.version}}) %>"></script>
+  </head>
+  <body>
+    <div id="minion" data-config="<%= JSON.stringify(config) %>"></div>
+  </body>
+</html>

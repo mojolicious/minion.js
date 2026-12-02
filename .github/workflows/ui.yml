@@ -1,0 +1,29 @@
+name: UI
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    name: Playwright
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use Node 24.x
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - name: npm install
+        run: npm i
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+      - name: npm run test:ui
+        run: npm run test:ui
+        env:
+          TEST_ONLINE: postgresql://postgres:postgres@localhost:5432/postgres

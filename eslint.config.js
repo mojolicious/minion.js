@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import {flatConfigs as importXConfigs} from 'eslint-plugin-import-x';
 import prettier from 'eslint-plugin-prettier/recommended';
+import vue from 'eslint-plugin-vue';
 import globals from 'globals';
 import {config, configs as tseslintConfigs} from 'typescript-eslint';
 
@@ -10,6 +11,7 @@ export default config(
   tseslintConfigs.recommended,
   importXConfigs.recommended,
   importXConfigs.typescript,
+  ...vue.configs['flat/strongly-recommended'].map(config => ({...config, files: ['assets/**/*.{js,vue}']})),
   prettier,
   {
     languageOptions: {
@@ -54,5 +56,16 @@ export default config(
     rules: {
       'import-x/no-unresolved': 'off'
     }
+  },
+  {
+    // Admin ui runs in the browser
+    files: ['assets/**/*.{js,vue}'],
+    languageOptions: {globals: globals.browser},
+    rules: {'@typescript-eslint/consistent-type-imports': 'off', 'import-x/no-named-as-default-member': 'off'}
+  },
+  {
+    // Playwright callbacks run in the browser
+    files: ['test/ui/**/*.js'],
+    languageOptions: {globals: {...globals.browser, ...globals.node}}
   }
 );

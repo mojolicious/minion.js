@@ -3,6 +3,23 @@
 
 This package strictly follows [Semantic Versioning](https://semver.org).
 
+## v3.0.0 (unreleased)
+
+### Breaking Changes
+
+  * The admin ui is now a single page app built with Vue.js, all old views and bundled static files have been removed.
+  * Moved the `stats` and `history` endpoints of the admin ui to `/minion/api/stats` and `/minion/api/history`.
+  * Actions in the admin ui now require a CSRF token, which is stored in the session.
+
+### Features
+
+  * Redesigned the admin ui, with dark mode, a job slot utilization gauge, a worker rack and a next schedule countdown
+    on the dashboard.
+  * Added JSON API for jobs, locks, schedules and workers to the admin ui.
+  * Improved the admin ui to allow filtering jobs by tasks not registered in the current process.
+  * Improved `history`, `listJobs`, `listWorkers`, `lock`, `repair` and `stats` performance of `PgBackend`.
+  * Improved `repair` to also remove expired locks.
+
 ## v2.0.1 (2026-10-24)
 
 ### Bug Fixes
