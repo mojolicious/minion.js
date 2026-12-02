@@ -18,8 +18,9 @@ jobs:
 
       - name: PostgreSQL Setup
         run: |
-          brew install postgresql@14
-          brew services start postgresql@14
+          brew install postgresql@18
+          export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
+          brew services start postgresql@18
           echo "Check PostgreSQL service is running"
           i=10
           COMMAND='pg_isready'
