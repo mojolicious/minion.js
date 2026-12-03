@@ -248,11 +248,14 @@ await minion.enqueue('checkLinks', ['https://mojolicious.org'], {attempts: 5});
 
 The delay between retries is determined by `minion.backoff()`, which defaults to `((retries ** 4) + 15) * 1000`
 milliseconds (15, 16, 31, 96, 271, 640... seconds), allowing roughly 25 attempts to be made over 21 days. You can
-change the formula by providing your own method.
+change the formula by providing your own method, which receives the number of retries and the name of the task.
 
 ```js
-// Add some randomness to spread retry load
-minion.backoff = retries => (retries ** 4 + 15 + Math.floor(Math.random() * 30)) * 1000;
+// Add some randomness to spread retry load and wait twice as long before retrying the task "slow"
+minion.backoff = (retries, task) => {
+  const delay = (retries ** 4 + 15 + Math.floor(Math.random() * 30)) * 1000;
+  return task === 'slow' ? delay * 2 : delay;
+};
 ```
 
 ### Jobs

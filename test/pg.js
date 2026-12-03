@@ -1141,6 +1141,35 @@ t.test('PostgreSQL backend', skip, async t => {
     await worker.unregister();
   });
 
+  await t.test('Backoff receives the task name', async t => {
+    const seen = [];
+    minion.backoff = (retries, task) => {
+      seen.push([retries, task]);
+      return task === 'slow' ? 100000 : 0;
+    };
+    minion.addTask('slow', async () => {
+      throw new Error('Intentional failure!');
+    });
+    minion.addTask('fast', async () => {
+      throw new Error('Intentional failure!');
+    });
+    const slow = await minion.enqueue('slow', [], {attempts: 2});
+    const fast = await minion.enqueue('fast', [], {attempts: 2});
+    await minion.performJobs();
+    t.same(seen.map(s => s[1]).sort(), ['fast', 'slow']);
+    t.same(
+      seen.map(s => s[0]),
+      [0, 0]
+    );
+    const slowInfo = await (await minion.job(slow)).info();
+    t.equal(slowInfo.state, 'inactive');
+    t.ok(slowInfo.delayed - slowInfo.retried >= 99000);
+    t.equal((await (await minion.job(fast)).info()).state, 'failed');
+    t.ok(await (await minion.job(slow)).remove());
+    t.ok(await (await minion.job(fast)).remove());
+    delete minion.backoff;
+  });
+
   await t.test('Multiple attempts during maintenance', async t => {
     const id = await minion.enqueue('fail', [], {attempts: 2});
     const worker = await minion.worker().register();

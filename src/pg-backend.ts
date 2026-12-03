@@ -108,6 +108,7 @@ interface ServerVersionResult {
 
 interface UpdateResult {
   attempts: number;
+  task: string;
 }
 
 /**
@@ -635,9 +636,9 @@ export class PgBackend {
     await migrations.migrate();
   }
 
-  async _autoRetryJob(id: number, retries: number, attempts: number): Promise<boolean> {
+  async _autoRetryJob(id: number, retries: number, attempts: number, task?: string): Promise<boolean> {
     if (attempts <= 1) return true;
-    const delay = this.minion.backoff(retries);
+    const delay = this.minion.backoff(retries, task);
     return this.retryJob(id, retries, {attempts: attempts > 1 ? attempts - 1 : 1, delay});
   }
 
@@ -711,11 +712,11 @@ export class PgBackend {
     const results = await this.pg.query<UpdateResult>`
       UPDATE minion_jobs SET finished = NOW(), result = ${jsonResult}, state = ${state}
       WHERE id = ${id} AND retries = ${retries} AND state = 'active'
-      RETURNING attempts
+      RETURNING attempts, task
     `;
 
     if (results.length <= 0) return false;
-    return state === 'failed' ? this._autoRetryJob(id, retries, results.first.attempts) : true;
+    return state === 'failed' ? this._autoRetryJob(id, retries, results.first.attempts, results.first.task) : true;
   }
 }
 

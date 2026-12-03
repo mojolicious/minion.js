@@ -19,6 +19,7 @@ This package strictly follows [Semantic Versioning](https://semver.org).
   * Improved the admin ui to allow filtering jobs by tasks not registered in the current process.
   * Improved `history`, `listJobs`, `listWorkers`, `lock`, `repair` and `stats` performance of `PgBackend`.
   * Improved `repair` to also remove expired locks.
+  * Added task name argument to `minion.backoff()`, allowing for different retry delays per task.
 
 ## v2.0.1 (2026-10-24)
 

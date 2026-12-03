@@ -119,11 +119,12 @@ export default class Minion {
   }
 
   /**
-   * Used to calculate the delay in milliseconds for automatically retried jobs, defaults to
+   * Used to calculate the delay in milliseconds for automatically retried jobs, receives the number of retries and the
+   * name of the task, defaults to
    * `((retries ** 4) + 15) * 1000` (15, 16, 31, 96, 271, 640... seconds), which means that roughly `25` attempts can be
    * made in `21` days.
    */
-  backoff(retries: number): number {
+  backoff(retries: number, task?: string): number {
     return (retries ** 4 + 15) * 1000;
   }
 
