@@ -807,3 +807,8 @@ $ TEST_ONLINE=postgresql://postgres@/test npm run test:ui
 If you have any questions the documentation might not yet answer, don't hesitate to ask in the
 [Forum](https://github.com/mojolicious/mojo.js/discussions), on [Matrix](https://matrix.to/#/#mojo:matrix.org), or
 [IRC](https://web.libera.chat/#mojo).
+
+## Credits
+
+The admin ui bundles the [DSEG](https://github.com/keshikan/DSEG) font, Copyright (C) 2017, keshikan, with Reserved
+Font Name "DSEG", licensed under the [SIL OFL 1.1](https://openfontlicense.org).

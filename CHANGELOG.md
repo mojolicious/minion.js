@@ -3,6 +3,13 @@
 
 This package strictly follows [Semantic Versioning](https://semver.org).
 
+## v3.1.0 (unreleased)
+
+### Features
+
+  * Added running tasks and longest running jobs to the admin ui dashboard, replacing the worker rack.
+  * Improved the admin ui dashboard with a glass design and a digital clock for the next schedule countdown.
+
 ## v3.0.0 (2026-11-04)
 
 ### Breaking Changes
