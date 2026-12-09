@@ -583,7 +583,8 @@ t.test('PostgreSQL backend', skip, async t => {
 
     const blocker = await pg.db();
     const tx = await blocker.begin();
-    const lock = await blocker.query`SELECT pg_try_advisory_xact_lock(hashtext('minion.schedules')) AS locked`;
+    const lock =
+      await blocker.query`SELECT pg_try_advisory_xact_lock(hashtext(CONCAT('minion.schedules.', CURRENT_SCHEMA()))) AS locked`;
     t.equal(lock.first.locked, true);
     t.same(await minion.dispatchSchedules(), []);
     await tx.commit();

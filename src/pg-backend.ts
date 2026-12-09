@@ -185,7 +185,7 @@ export class PgBackend {
       const tx = await db.begin();
       try {
         const lock = await db.query<AdvisoryLockResult>`
-          SELECT pg_try_advisory_xact_lock(hashtext('minion.schedules')) AS locked
+          SELECT pg_try_advisory_xact_lock(hashtext(CONCAT('minion.schedules.', CURRENT_SCHEMA()))) AS locked
         `;
         if (lock.first.locked === false) return [];
 
