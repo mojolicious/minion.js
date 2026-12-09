@@ -26,7 +26,7 @@ async function simulate(context, url, steps, polls) {
 const throughput = page => tile(page, 'Throughput');
 
 // Dashboard with mocked workers, every poll reports the next number of active jobs
-async function slots(context, url, workers, active) {
+async function slots(context, url, workers, active, finished = [0]) {
   const page = await context.newPage();
   await page.clock.install();
   await page.clock.pauseAt(Date.now() + 60000);
@@ -37,8 +37,9 @@ async function slots(context, url, workers, active) {
     route.fulfill({json: {total: workers.length, workers}});
   });
   await page.route(/\/api\/stats/, route => {
-    const json = {active_jobs: active[Math.min(poll++, active.length - 1)], enqueued_jobs: 0, inactive_jobs: 0};
-    route.fulfill({json: {...json, delayed_jobs: 0, failed_jobs: 0, finished_jobs: 0, uptime: 0, workers: 1}});
+    const json = {active_jobs: active[Math.min(poll, active.length - 1)], enqueued_jobs: 0, inactive_jobs: 0};
+    json.finished_jobs = finished[Math.min(poll++, finished.length - 1)];
+    route.fulfill({json: {...json, delayed_jobs: 0, failed_jobs: 0, uptime: 0, workers: 1}});
   });
   await Promise.all([page.waitForResponse(/\/api\/stats/), page.goto(url)]);
   for (let i = 1; i < active.length; i++) {
@@ -200,6 +201,10 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
       t.equal(live.workerRequests, 3, 'refreshed only while active jobs change');
       await live.close();
 
+      const swapped = await slots(context, url, [worker(4, 1)], [1, 1, 1, 1], [0, 0, 1, 1]);
+      t.equal(swapped.workerRequests, 2, 'refreshed when a job ends just as another one starts');
+      await swapped.close();
+
       const none = await slots(context, url, [], [0]);
       t.equal(await value(none, 'Job slots'), 'None', 'no workers');
       t.equal(await none.locator('.minion-slot-segment').count(), 2, 'empty arc');
@@ -233,10 +238,11 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         const mocked = await context.newPage();
         await mocked.clock.install();
         mocked.requested = [];
-        const busy = jobs.map(job => job.id);
-        await mocked.route(/\/api\/workers/, route =>
-          route.fulfill({json: {total: 1, workers: [worker(busy.length, 0, {busy})]}})
-        );
+        mocked.busy = jobs.map(job => job.id);
+        await mocked.route(/\/api\/workers/, route => {
+          const busy = mocked.busy;
+          route.fulfill({json: {total: 1, workers: [worker(busy.length, 0, {busy})]}});
+        });
         await mocked.route(/\/api\/jobs\?/, route => {
           const ids = new URL(route.request().url()).searchParams.getAll('id').map(Number);
           mocked.requested.push(ids);
@@ -288,6 +294,72 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         'every job fetched once'
       );
       await many.close();
+
+      // Jobs that stop running fill the free rows, faded and without the glint
+      const done = (id, task, seconds, state, after) => ({...job(id, task, seconds), finished: ago(after), state});
+      const fewJobs = [
+        job(1, 'alpha', 30),
+        done(2, 'beta', 95, 'finished', 5),
+        done(3, 'alpha', 60, 'failed', 20),
+        done(4, 'gamma', 40, 'inactive', 10)
+      ];
+      const few = await running(fewJobs);
+      few.busy = [1];
+      await Promise.all([few.waitForRequest(/\/api\/workers/), few.clock.runFor(60000)]);
+      await longest(few).locator('.minion-tasks-recent').first().waitFor();
+      const recentRows = page => page.locator('.minion-tasks-recent');
+      t.same(
+        await longest(few).locator('.minion-tasks-name').allInnerTexts(),
+        ['alpha', 'beta', 'alpha'],
+        'running job first, then the last finished ones'
+      );
+      t.same(
+        await recentRows(longest(few)).locator('.minion-tasks-value').allInnerTexts(),
+        ['1m 30s', '40s'],
+        'final run times'
+      );
+      t.same(
+        await recentRows(longest(few)).evaluateAll(rows => rows.map(row => getComputedStyle(row).opacity)),
+        ['0.6', '0.5'],
+        'fading towards the end'
+      );
+      t.same(
+        await recentRows(longest(few))
+          .locator('.minion-tasks-bar')
+          .evaluateAll(bars => bars.map(bar => getComputedStyle(bar, '::after').display)),
+        ['none', 'none'],
+        'no glint for finished jobs'
+      );
+      t.same(await names(few), ['alpha', 'beta'], 'tasks still running are not repeated');
+      t.same(await counts(few), ['1'], 'no count for finished tasks');
+      t.equal(await recentRows(tasks(few)).locator('.minion-tasks-track').count(), 0, 'no bar for finished tasks');
+      t.match(await recentRows(tasks(few)).getAttribute('href'), /\/jobs\?task=beta$/, 'opens the jobs of the task');
+      await Promise.all([few.waitForRequest(/\/api\/workers/), few.clock.runFor(60000)]);
+      await few.waitForTimeout(100);
+      t.same(
+        few.requested,
+        [
+          [1, 2, 3, 4],
+          [2, 3, 4]
+        ],
+        'finished jobs fetched once more'
+      );
+
+      // A busy task finishing many jobs does not push the other finished tasks out
+      const busy = [5, 6, 7, 8, 9, 10];
+      fewJobs.push(...busy.map(id => done(id, 'alpha', 10, 'finished', 1)));
+      for (const ids of [[1, ...busy], [1]]) {
+        few.busy = ids;
+        await Promise.all([few.waitForRequest(/\/api\/workers/), few.clock.runFor(60000)]);
+        await few.waitForTimeout(100);
+      }
+      t.same(
+        await recentRows(longest(few)).locator('.minion-tasks-name').allInnerTexts(),
+        ['alpha', 'alpha', 'alpha', 'alpha'],
+        'longest running shows the last jobs'
+      );
+      t.same(await names(few), ['alpha', 'beta'], 'running tasks still shows the other task');
+      await few.close();
 
       const fleet = await running(Array.from({length: 250}, (_, i) => job(i + 1, 'bulk', i)));
       await tasks(fleet).getByText('250').waitFor();

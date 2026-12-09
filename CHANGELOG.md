@@ -9,8 +9,13 @@ This package strictly follows [Semantic Versioning](https://semver.org).
 
   * Added running tasks and longest running jobs to the admin ui dashboard, replacing the worker rack.
   * Improved the admin ui dashboard with a glass design and a digital clock for the next schedule countdown.
+  * Added recently finished jobs and an activity glint to the running tasks and longest running jobs on the admin ui
+    dashboard.
 
 ### Bug Fixes
+
+  * Fixed jobs that ended just as another one started staying in the running tasks and longest running jobs on the
+    admin ui dashboard.
 
   * Fixed `dispatchSchedules` in `PgBackend` to scope its advisory lock to the current schema, so Minion instances in
     different schemas of the same database no longer block each other.
