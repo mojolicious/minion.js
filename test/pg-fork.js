@@ -31,7 +31,7 @@ test('Worker with child processes', skip, async t => {
   const startWorker = (args = [], env = {}) => {
     const worker = spawn(
       process.execPath,
-      [APP, 'minion-worker', '--dequeue-timeout', '1', '--command-interval', '0', ...args],
+      [APP, 'minion-worker', '--dequeue-timeout', '0.1', '--command-interval', '0', ...args],
       {env: {...process.env, TEST_SCHEMA: SCHEMA, ...env}, stdio: ['ignore', 'pipe', 'ignore']}
     );
     t.after(() => worker.kill('SIGKILL'));
@@ -40,7 +40,7 @@ test('Worker with child processes', skip, async t => {
     return worker;
   };
   const info = async id => (await minion.job(id)).info();
-  const settled = async id => await minion.result(id, {interval: 50}).catch(error => error);
+  const settled = async id => await minion.result(id, {interval: 50, signal: AbortSignal.timeout(20000)}).catch(error => error);
   const startedPid = async id => {
     for (;;) {
       const {notes} = await info(id);
@@ -89,7 +89,7 @@ test('Worker with child processes', skip, async t => {
     });
 
     await t.test('Crashes only affect one job', async () => {
-      const survivor = await minion.enqueue('sleep', [2000]);
+      const survivor = await minion.enqueue('sleep', [1500]);
       await startedPid(survivor);
       const exit = await settled(await minion.enqueue('exit', [3]));
       assert.equal(exit.state, 'failed');
@@ -105,15 +105,15 @@ test('Worker with child processes', skip, async t => {
 
     await t.test('Process dies between jobs', async () => {
       for (let i = 0; i < 3; i++) await settled(await minion.enqueue('dieLater'));
-      await setTimeout(1000);
+      await setTimeout(500);
       assert.equal((await settled(await minion.enqueue('pid'))).state, 'finished');
     });
 
     await t.test('Blocked event loop', async () => {
-      const id = await minion.enqueue('block', [2500]);
+      const id = await minion.enqueue('block', [1000]);
       await startedPid(id);
       const before = (await minion.workers().next()).notified;
-      await setTimeout(1500);
+      await setTimeout(500);
       assert.equal((await info(id)).state, 'active');
       assert.ok((await minion.workers().next()).notified > before);
       assert.equal((await settled(id)).state, 'finished');
@@ -122,7 +122,7 @@ test('Worker with child processes', skip, async t => {
     await t.test('Remote control commands', async () => {
       const id = await minion.enqueue('block', [60000]);
       const id2 = await minion.enqueue('sleep', [60000]);
-      const id3 = await minion.enqueue('sleep', [2000]);
+      const id3 = await minion.enqueue('sleep', [1000]);
       for (const job of [id, id2, id3]) await startedPid(job);
 
       // Ignored
@@ -139,7 +139,7 @@ test('Worker with child processes', skip, async t => {
     });
 
     await t.test('Stop gracefully', async () => {
-      const id = await minion.enqueue('sleep', [1500]);
+      const id = await minion.enqueue('sleep', [500]);
       const pid = await startedPid(id);
       worker.kill('SIGTERM');
       const [code] = await once(worker, 'close');
@@ -216,7 +216,7 @@ test('Worker with child processes', skip, async t => {
     const worker = startWorker([], {TEST_BROKEN_CHILD: '1'});
     const id = await minion.enqueue('pid');
     while ((await minion.workers().total()) === 0) await setTimeout(50);
-    await setTimeout(1500);
+    await setTimeout(1000);
     const {retries, state} = await info(id);
     assert.equal(state, 'inactive');
     assert.equal(retries, 0);
@@ -228,7 +228,7 @@ test('Worker with child processes', skip, async t => {
     const worker = startWorker(['--heartbeat-interval', '0'], {TEST_SLOW_CHILD: '1'});
     while ((await minion.workers().total()) === 0) await setTimeout(50);
     const before = (await minion.workers().next()).notified;
-    await setTimeout(1500);
+    await setTimeout(1200);
     assert.ok((await minion.workers().next()).notified > before);
     const stopping = Date.now();
     worker.kill('SIGTERM');
@@ -253,7 +253,7 @@ test('Worker with child processes', skip, async t => {
       assert.equal(state, 'finished');
       assert.notEqual(result, script.pid);
     }
-    await setTimeout(1000);
+    await setTimeout(500);
     script.kill('SIGTERM');
     const [code] = await once(script, 'close');
     assert.equal(code, 0);

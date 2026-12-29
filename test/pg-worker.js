@@ -108,7 +108,7 @@ test('Worker', skip, async t => {
     while (release === undefined) await setTimeout(50);
 
     const before = (await busy.info()).notified;
-    await setTimeout(1500);
+    await setTimeout(1200);
     assert.ok((await busy.info()).notified > before);
 
     release();
@@ -284,7 +284,7 @@ test('Worker', skip, async t => {
     const ended = new Minion(process.env.TEST_ONLINE);
     ended.app.log.level = 'fatal';
     ended.backend.pg.searchPath = ['minion_worker_test'];
-    const worker = await ended.worker().start();
+    const worker = await ended.worker({status: {commandInterval: 100}}).start();
     while (worker.id === null) await setTimeout(50);
     await ended.end();
     while (worker.isRunning === true) await setTimeout(50);
