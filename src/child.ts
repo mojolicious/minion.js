@@ -7,6 +7,8 @@ const IS_WINDOWS = process.platform === 'win32';
 const START_TIMEOUT = 60000;
 const STOP_TIMEOUT = 5000;
 
+let isPerforming = false;
+
 /**
  * Child process performing jobs for a worker, one at a time. It runs the same script with the same arguments as the
  * current process, so all tasks are available.
@@ -129,13 +131,17 @@ export class Child {
  * Check if the current process has been started by a worker to perform jobs.
  */
 export function isChild(): boolean {
-  return process.env.MINION_CHILD === '1' && process.send !== undefined;
+  return isPerforming === true || (process.env.MINION_CHILD === '1' && process.send !== undefined);
 }
 
 /**
  * Perform jobs for the worker that started this process, until it goes away.
  */
 export async function performForWorker(minion: Minion): Promise<never> {
+  // Scripts can start more than one worker
+  if (isPerforming === true) return new Promise(() => {});
+  isPerforming = true;
+
   // Not meant for processes started by tasks
   delete process.env.MINION_CHILD;
 

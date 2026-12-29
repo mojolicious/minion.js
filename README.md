@@ -614,6 +614,15 @@ These workers perform all jobs concurrently in the current process. That is a go
 their time waiting for I/O, but a task that blocks the event loop also blocks the worker, and one that crashes the
 process takes all other jobs with it. The [minion-worker](#mojojs) command uses child processes to avoid both problems.
 
+You can do the same in your own scripts with the `fork` option. Every child process runs the whole script again, up to
+the point where the worker is started, and then performs jobs for the original worker. So `worker.start()` never returns
+in child processes, and scripts should not use more than one `Minion` instance with this option.
+
+```js
+const worker = minion.worker({fork: true});
+await worker.start();
+```
+
 Task limits allow workers to perform more jobs concurrently without letting a single slow task use up all the slots.
 Jobs for other tasks will continue to be dequeued while a task is at its limit.
 

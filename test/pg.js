@@ -292,26 +292,26 @@ test('PostgreSQL backend', skip, async t => {
     workers.fetch = 2;
     assert.ok(!workers.options.before);
     assert.equal((await workers.next()).status.test, 'five');
-    assert.equal(workers.options.before, 4);
+    assert.equal(workers.options.before, worker6.id);
     assert.equal((await workers.next()).status.test, 'four');
     assert.equal((await workers.next()).status.test, 'three');
-    assert.equal(workers.options.before, 2);
+    assert.equal(workers.options.before, worker4.id);
     assert.equal((await workers.next()).status.test, 'two');
     assert.equal((await workers.next()).status.test, 'one');
-    assert.equal(workers.options.before, 1);
+    assert.equal(workers.options.before, worker3.id);
     assert.ok(!(await workers.next()));
 
-    const workers1 = minion.workers({ids: [2, 4, 1]});
+    const workers1 = minion.workers({ids: [worker4.id, worker6.id, worker3.id]});
     const result = [];
     for await (const worker of workers1) {
       result.push(worker.status.test);
     }
     assert.deepEqual(result, ['four', 'two', 'one']);
 
-    const workers2 = minion.workers({ids: [2, 4, 1]});
+    const workers2 = minion.workers({ids: [worker4.id, worker6.id, worker3.id]});
     assert.ok(!workers2.options.before);
     assert.equal((await workers2.next()).status.test, 'four');
-    assert.equal(workers2.options.before, 1);
+    assert.equal(workers2.options.before, worker3.id);
     assert.equal((await workers2.next()).status.test, 'two');
     assert.equal((await workers2.next()).status.test, 'one');
     assert.ok(!(await workers2.next()));
@@ -1549,6 +1549,17 @@ test('PostgreSQL backend', skip, async t => {
       SELECT relpersistence FROM pg_class WHERE oid = TO_REGCLASS('minion_workers_id_seq')
     `;
     assert.equal(results.first.relpersistence, 'p');
+  });
+
+  await t.test('Worker ids do not start over after a reset', async () => {
+    const worker = await minion.worker().register();
+    await minion.reset({all: true});
+    const worker2 = await minion.worker().register();
+    assert.ok(worker2.id > worker.id);
+    await worker.register();
+    assert.equal(await minion.workers().total(), 2);
+    await worker.unregister();
+    await worker2.unregister();
   });
 
   await t.test('Attempts are not lost if a failed job cannot be retried', async () => {

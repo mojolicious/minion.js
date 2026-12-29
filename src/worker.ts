@@ -1,7 +1,7 @@
 import type Minion from './minion.ts';
 import type {DequeueOptions, MinionCommand, MinionStatus, WorkerInfo, WorkerOptions} from './types.ts';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {Child} from './child.ts';
+import {Child, isChild, performForWorker} from './child.ts';
 import {Job} from './job.ts';
 import {desiredTasks} from './util.ts';
 
@@ -25,7 +25,7 @@ export class Worker {
   commands: Record<string, MinionCommand>;
   /**
    * Perform jobs in child processes that run the same script with the same arguments as the current process, defaults to
-   * `false`. Used by the `minion-worker` command.
+   * `false`. In those processes `worker.start()` performs jobs for this worker and never returns.
    */
   fork: boolean;
   /**
@@ -165,6 +165,7 @@ export class Worker {
    */
   async start(): Promise<this> {
     if (this.isRunning === true) return this;
+    if (this.fork === true && isChild() === true) return await performForWorker(this.minion);
 
     // Randomize to avoid congestion (after status has been customized)
     const status = this.status;

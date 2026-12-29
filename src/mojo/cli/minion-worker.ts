@@ -1,6 +1,5 @@
 import type {MojoApp} from '@mojojs/core';
 import {parseArgs} from 'node:util';
-import {isChild, performForWorker} from '../../child.ts';
 
 const QUIT_TIMEOUT = 10000;
 
@@ -13,8 +12,6 @@ export default async function workerCommand(app: MojoApp, args: string[]): Promi
   minion.addJobHook('job:before', (minion, job) => {
     minion.app.log.trace(`Performing job "${job.id}" with task "${job.task}"`);
   });
-
-  if (isChild() === true) return await performForWorker(minion);
 
   const {values} = parseArgs({
     args: args.slice(1),
@@ -58,6 +55,7 @@ export default async function workerCommand(app: MojoApp, args: string[]): Promi
   if (values.spare !== undefined) status.spare = toNumber(values.spare);
   if (values['spare-min-priority'] !== undefined) status.spareMinPriority = toNumber(values['spare-min-priority']);
 
+  // Child processes perform jobs from here on
   await worker.start();
 
   await new Promise<void>(resolve => {

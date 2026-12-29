@@ -512,7 +512,21 @@ export class PgBackend implements MinionBackend {
    */
   async reset(options: ResetOptions): Promise<void> {
     if (options.all === true) {
-      await this.pg.query`TRUNCATE minion_jobs, minion_locks, minion_schedules, minion_workers RESTART IDENTITY`;
+      const db = await this.pg.db();
+      try {
+        const tx = await db.begin();
+        try {
+          await db.query`TRUNCATE minion_jobs, minion_locks, minion_schedules RESTART IDENTITY`;
+
+          // Workers that are still running will register again with the same id, so it cannot be assigned twice
+          await db.query`TRUNCATE minion_workers`;
+          await tx.commit();
+        } finally {
+          await tx.rollback();
+        }
+      } finally {
+        await db.release();
+      }
     }
     if (options.locks === true) await this.pg.query`TRUNCATE minion_locks`;
   }

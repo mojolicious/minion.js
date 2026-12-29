@@ -27,6 +27,7 @@ test('Worker with child processes', skip, async t => {
   const minion = new Minion(pg);
   await minion.update();
 
+  const SCRIPT = fileURLToPath(new URL('support/worker-script.js', import.meta.url));
   const startWorker = (args = [], env = {}) => {
     const worker = spawn(
       process.execPath,
@@ -234,6 +235,34 @@ test('Worker with child processes', skip, async t => {
     const [code] = await once(worker, 'close');
     assert.equal(code, 0);
     assert.ok(Date.now() - stopping < 4000);
+  });
+
+  await t.test('Custom script with multiple workers', async () => {
+    const script = spawn(process.execPath, [SCRIPT], {
+      env: {...process.env, TEST_SCHEMA: SCHEMA},
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    t.after(() => script.kill('SIGKILL'));
+    let output = '';
+    script.stdout.on('data', chunk => (output += chunk));
+
+    const ids = [];
+    for (let i = 0; i < 6; i++) ids.push(await minion.enqueue('once', [], {queue: i % 2 === 0 ? 'one' : 'two'}));
+    for (const id of ids) {
+      const {result, state} = await settled(id);
+      assert.equal(state, 'finished');
+      assert.notEqual(result, script.pid);
+    }
+    await setTimeout(1000);
+    script.kill('SIGTERM');
+    const [code] = await once(script, 'close');
+    assert.equal(code, 0);
+
+    // One process for every worker and no more, jobs are only performed once
+    const lines = output.trim().split('\n');
+    assert.equal(lines.filter(line => line === 'loaded').length, 3);
+    assert.equal(lines.filter(line => line === 'performed').length, 6);
+    assert.equal(lines.filter(line => line === 'started').length, 1);
   });
 
   await t.test('Without child processes', async () => {
