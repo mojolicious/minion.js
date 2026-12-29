@@ -119,6 +119,9 @@ is left in an uncertain state, depending on the value of the `minion.missingAfte
 processed after a certain amount of time, will be considered stuck and fail automatically, depending on the value of
 the `minion.stuckAfter` property. So an admin can take a look and resolve the issue.
 
+If a worker gets interrupted right after a job is done, but before the result has been stored, jobs with more than one
+attempt will be performed again. So their tasks should be able to handle that.
+
 ## Examples
 
 This distribution also contains a great example application you can use for inspiration. The
@@ -581,6 +584,9 @@ const worker = minion.worker({
     // Maximum number of jobs to perform concurrently (not including spare slots), defaults to 4
     jobs: 4,
 
+    // Replace child processes after this many jobs (0 uses them until the worker stops), defaults to 0
+    jobsPerChild: 0,
+
     // Limit the number of concurrent jobs for specific tasks (0 disables the task for this worker)
     limits: {resizeImage: 2, sendMail: 5},
 
@@ -604,13 +610,18 @@ await worker.start();
 await worker.stop();
 ```
 
+These workers perform all jobs concurrently in the current process. That is a good fit for tasks that spend most of
+their time waiting for I/O, but a task that blocks the event loop also blocks the worker, and one that crashes the
+process takes all other jobs with it. The [minion-worker](#mojojs) command uses child processes to avoid both problems.
+
 Task limits allow workers to perform more jobs concurrently without letting a single slow task use up all the slots.
 Jobs for other tasks will continue to be dequeued while a task is at its limit.
 
 Running workers can be controlled with remote control commands, which are broadcast with `minion.broadcast()`. The
 built-in commands are `jobs`, to change how many jobs a worker performs concurrently, and `spare`, to change the number
 of spare slots reserved for high priority jobs. Setting both to `0` pauses a worker, all current jobs will be finished,
-but no new ones accepted, until the numbers are increased again.
+but no new ones accepted, until the numbers are increased again. For jobs performed in child processes there are also
+`stop`, to stop a job immediately, and `kill`, to send it an `INT`, `TERM`, `KILL`, `USR1` or `USR2` signal.
 
 ```js
 // Reduce concurrency of worker 23 to two jobs
@@ -619,6 +630,12 @@ await minion.broadcast('jobs', [2], [23]);
 // Pause all workers
 await minion.broadcast('jobs', [0]);
 await minion.broadcast('spare', [0]);
+
+// Stop job 10023, no matter which worker is performing it
+await minion.broadcast('stop', [10023]);
+
+// Send a signal to job 10023
+await minion.broadcast('kill', ['TERM', 10023]);
 
 // Add your own command
 worker.addCommand('my_command', async (worker, ...args) => {
@@ -708,7 +725,23 @@ when an application loads `minionPlugin`.
 $ node index.js minion-worker
 $ node index.js minion-worker -j 12 -q important -q default
 $ node index.js minion-worker -L resizeImage=2 -L sendMail=5
+$ node index.js minion-worker --jobs-per-child 100
+$ node index.js minion-worker --no-fork -j 100
 ```
+
+Every job is performed in a child process that runs your application, one job at a time. So a job that blocks the event
+loop, crashes or gets stopped does not affect any other jobs, and the worker can always keep sending heartbeats. Child
+processes are started when they are needed, up to one for every job and spare slot, and then used again for more jobs.
+That means global state is shared between jobs performed by the same process, and that every process has its own
+database connections. Since new child processes can be started at any time, you should always restart workers after
+deploying a new version of your application.
+
+To limit the effects of memory leaks, child processes can be replaced after a number of jobs with the `--jobs-per-child`
+option. With a value of `1` every job gets a new process, but since your application has to be started for each of them,
+that is only a good idea for jobs that take much longer than that.
+
+If your tasks spend most of their time waiting for I/O and you need a lot of concurrency, you can use the `--no-fork`
+option to perform all jobs in the worker process instead.
 
 Jobs can be managed right from the command line with the `minion-job` command.
 
@@ -743,7 +776,7 @@ $ node index.js minion-schedule -R daily_cleanup
 ```
 
 Worker processes started with `minion-worker` stop gracefully after finishing their current jobs when they receive an
-`INT` or `TERM` signal.
+`INT` or `TERM` signal. With a `QUIT` signal they stop immediately, and all current jobs fail.
 
 You can also add an admin ui to your application by loading `minionAdminPlugin`, to manage jobs, locks, schedules and
 workers. Just make sure to secure access before making your application publicly accessible. Actions in the admin ui
@@ -781,6 +814,9 @@ KillMode=process
 [Install]
 WantedBy=multi-user.target
 ```
+
+Only the main worker process should receive a signal to stop, like with `KillMode=process` above. It takes care of its
+child processes, which would otherwise be terminated together with the jobs they are performing.
 
 ## Installation
 

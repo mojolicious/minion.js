@@ -1,12 +1,19 @@
 import type Minion from './minion.ts';
 import type {DequeueOptions, MinionCommand, MinionStatus, WorkerInfo, WorkerOptions} from './types.ts';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {Child} from './child.ts';
 import {Job} from './job.ts';
 import {desiredTasks} from './util.ts';
 
 interface JobStatus {
+  isDone: boolean;
   job: Job;
   promise: Promise<void>;
 }
+
+const CHILD_RETRY_INTERVAL = 1000;
+const REPAIR_RETRY_INTERVAL = 60000;
+const KILL_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGKILL', 'SIGUSR1', 'SIGUSR2'];
 
 /**
  * Minion worker class.
@@ -17,28 +24,44 @@ export class Worker {
    */
   commands: Record<string, MinionCommand>;
   /**
+   * Perform jobs in child processes that run the same script with the same arguments as the current process, defaults to
+   * `false`. Used by the `minion-worker` command.
+   */
+  fork: boolean;
+  /**
    * Worker status.
    */
   status: MinionStatus;
 
   _active: JobStatus[] = [];
+  _children: Child[] = [];
   _id: number | undefined = undefined;
-  _lastCommand = 0;
-  _lastDispatch = 0;
-  _lastHeartbeat = 0;
-  _lastRepair = 0;
+  _lastCommand = -Infinity;
+  _lastDispatch = -Infinity;
+  _lastHeartbeat = -Infinity;
+  _lastRepair = -Infinity;
   _minion: Minion;
+  _nextChild = -Infinity;
   _running = false;
   _stop: Array<() => void> = [];
+  _wakeUp = new AbortController();
 
   constructor(minion: Minion, options: WorkerOptions = {}) {
-    this.commands = {jobs: jobsCommand, spare: spareCommand, ...options.commands};
+    this.commands = {
+      jobs: jobsCommand,
+      kill: killCommand,
+      spare: spareCommand,
+      stop: stopCommand,
+      ...options.commands
+    };
+    this.fork = options.fork ?? false;
     this.status = {
       commandInterval: 10000,
       dequeueTimeout: 5000,
       dispatchInterval: 30000,
       heartbeatInterval: 300000,
       jobs: 4,
+      jobsPerChild: 0,
       limits: {},
       performed: 0,
       queues: ['default'],
@@ -114,8 +137,14 @@ export class Worker {
     for (const [command, ...args] of commands) {
       const fn = this.commands[command];
       if (fn === undefined) continue;
-      await fn(this, ...args);
       called++;
+
+      // Commands have already been removed from the inbox, so the remaining ones would get lost
+      try {
+        await fn(this, ...args);
+      } catch (error: any) {
+        this.minion.app.log.error(error);
+      }
     }
 
     // Make status changes visible right away
@@ -152,7 +181,10 @@ export class Worker {
    */
   async stop(): Promise<void> {
     if (this.isRunning === false) return;
-    return new Promise(resolve => this._stop.push(resolve));
+    return new Promise(resolve => {
+      this._stop.push(resolve);
+      this._wakeUp.abort();
+    });
   }
 
   /**
@@ -165,76 +197,159 @@ export class Worker {
     return this;
   }
 
+  // Wait for a job to finish or process to start, but not for too long, because there is still maintenance to be done
+  async _busy(): Promise<void> {
+    let timer;
+    await Promise.race([
+      ...this._active.map(jobStatus => jobStatus.promise),
+      ...this._children.filter(child => child.isReady === false).map(child => child.started),
+      new Promise(resolve => (timer = setTimeout(resolve, 1000)))
+    ]);
+    clearTimeout(timer);
+  }
+
+  // Returns "null" while a new process is starting, the worker has other things to do in the meantime
+  _idleChild(): Child | null {
+    const children = this._children;
+    const idle = children.find(child => child.isReady && child.job === null && this._isUsedUp(child) === false);
+    if (idle !== undefined) return idle;
+    if (performance.now() < this._nextChild || children.some(child => child.isReady === false)) return null;
+
+    const child = new Child();
+    children.push(child);
+    child.exited.then(reason => {
+      this._children = this._children.filter(other => other !== child);
+      if (child.isReady === true) return;
+      this._nextChild = performance.now() + CHILD_RETRY_INTERVAL;
+      this.minion.app.log.error(`Child process terminated before it was ready to perform jobs (${reason})`);
+    });
+    return null;
+  }
+
+  _isUsedUp(child: Child): boolean {
+    const {jobsPerChild} = this.status;
+    return jobsPerChild > 0 && child.performed >= jobsPerChild;
+  }
+
   async _mainLoop(): Promise<void> {
-    const status = this.status;
     const stop = this._stop;
+    const log = this.minion.app.log;
 
     while (stop.length === 0 || this._active.length > 0) {
-      const options: DequeueOptions = {queues: status.queues};
+      try {
+        await this._work();
+      } catch (error: any) {
+        log.error(error);
+        if (this.minion.backend.isEnded === true) break;
 
-      await this._maintenance(status);
-
-      // Check if jobs are finished
-      const before = this._active.length;
-      const active = (this._active = this._active.filter(jobStatus => jobStatus.job.isFinished === false));
-      status.performed += before - active.length;
-
-      // Job limit has been reached
-      const {jobs, spare} = status;
-      if (active.length >= jobs + spare) await Promise.race(active.map(jobStatus => jobStatus.promise));
-      if (active.length >= jobs) options.minPriority = status.spareMinPriority;
-
-      // Worker is stopped
-      if (stop.length > 0) continue;
-
-      // Task limits have been reached (waiting for a job to finish, so the loop does not spin)
-      const tasks = desiredTasks(
-        status.limits,
-        Object.keys(this.minion.tasks),
-        active.map(jobStatus => jobStatus.job.task)
-      );
-      if (tasks.length === 0 && active.length > 0) {
-        await Promise.race(active.map(jobStatus => jobStatus.promise));
-        continue;
+        // The database might have lost the worker registry
+        this._lastHeartbeat = -Infinity;
+        await sleep(1000);
       }
-      options.tasks = tasks;
-
-      // Try to get more jobs
-      const job = await this.dequeue(status.dequeueTimeout, options);
-      if (job === null) continue;
-      active.push({job, promise: job.perform()});
     }
 
-    await this.unregister();
+    await Promise.all(this._children.map(child => child.end()));
+    await this.unregister().catch(error => log.error(error));
     this._stop = [];
     stop.forEach(resolve => resolve());
     this._running = false;
   }
 
   async _maintenance(status: MinionStatus): Promise<void> {
-    // Send heartbeats in regular intervals
-    if (this._lastHeartbeat + status.heartbeatInterval < Date.now()) {
+    // Send heartbeats in regular intervals (with a clock that never gets adjusted)
+    if (this._id === undefined || this._lastHeartbeat + status.heartbeatInterval < performance.now()) {
       await this.register();
-      this._lastHeartbeat = Date.now();
+      await this._recoverJobs();
+      this._lastHeartbeat = performance.now();
     }
 
     // Process worker remote control commands in regular intervals
-    if (this._lastCommand + status.commandInterval < Date.now()) {
+    if (this._lastCommand + status.commandInterval < performance.now()) {
       await this.processCommands();
-      this._lastCommand = Date.now();
+      this._lastCommand = performance.now();
     }
 
     // Repair in regular intervals (randomize to avoid congestion)
-    if (this._lastRepair + status.repairInterval < Date.now()) {
+    if (this._lastRepair + status.repairInterval < performance.now()) {
+      // Failed repairs are attempted again later, so they cannot prevent jobs from being performed
+      this._lastRepair = performance.now() - status.repairInterval + REPAIR_RETRY_INTERVAL;
       await this.minion.repair();
-      this._lastRepair = Date.now();
+      this._lastRepair = performance.now();
     }
 
     // Dispatch schedules in regular intervals (database advisory lock prevents duplicates)
-    if (status.dispatchInterval > 0 && this._lastDispatch + status.dispatchInterval < Date.now()) {
+    if (status.dispatchInterval > 0 && this._lastDispatch + status.dispatchInterval < performance.now()) {
+      this._lastDispatch = performance.now();
       await this.minion.dispatchSchedules();
-      this._lastDispatch = Date.now();
     }
+  }
+
+  async _perform(job: Job, child: Child | null): Promise<void> {
+    try {
+      if (child === null) return await job.perform();
+      await child.perform(job);
+
+      // The job slot is only available again once the process is gone, so there are never too many
+      if (this._isUsedUp(child) === true) await child.end();
+    } catch (error: any) {
+      this.minion.app.log.error(error);
+    }
+  }
+
+  // If the connection is lost at the wrong time, the database might have assigned jobs to us that we never received
+  async _recoverJobs(): Promise<void> {
+    const active = this._active.map(jobStatus => jobStatus.job.id);
+    const lost = ((await this.info())?.jobs ?? []).filter(id => active.includes(id) === false);
+    if (lost.length === 0) return;
+
+    // Only if they are still assigned to us, "retries" makes sure of that until the update
+    const backend = this.minion.backend;
+    for (const {id, retries, state, worker} of (await backend.listJobs(0, lost.length, {ids: lost})).jobs) {
+      if (state === 'active' && worker === this._id) await backend.retryJob(id, retries, {});
+    }
+  }
+
+  async _work(): Promise<void> {
+    const status = this.status;
+    await this._maintenance(status);
+
+    // Finished jobs and stopping the worker interrupt waiting for new jobs, because the limits might have changed
+    this._wakeUp = new AbortController();
+
+    // Check if jobs are finished
+    const before = this._active.length;
+    const active = (this._active = this._active.filter(jobStatus => jobStatus.isDone === false));
+    status.performed += before - active.length;
+
+    // Worker is stopped
+    if (this._stop.length > 0) {
+      if (active.length > 0) await this._busy();
+      return;
+    }
+
+    // Job limit or all task limits have been reached
+    const {jobs, spare} = status;
+    const tasks = desiredTasks(
+      status.limits,
+      Object.keys(this.minion.tasks),
+      active.map(jobStatus => jobStatus.job.task)
+    );
+    if (active.length >= jobs + spare || tasks.length === 0) return await this._busy();
+
+    const options: DequeueOptions = {queues: status.queues, signal: this._wakeUp.signal, tasks};
+    if (active.length >= jobs) options.minPriority = status.spareMinPriority;
+
+    // Try to get more jobs (but only once there is a process that can perform them)
+    const child = this.fork === true ? this._idleChild() : null;
+    if (this.fork === true && child === null) return await this._busy();
+    const job = await this.dequeue(status.dequeueTimeout, options);
+    if (job === null) return;
+    const jobStatus: JobStatus = {isDone: false, job, promise: this._perform(job, child)};
+    jobStatus.promise = jobStatus.promise.then(() => {
+      jobStatus.isDone = true;
+      this._wakeUp.abort();
+    });
+    active.push(jobStatus);
   }
 }
 
@@ -243,6 +358,18 @@ async function jobsCommand(worker: Worker, num: any) {
   if (/^\d+$/.test(String(num)) === true) worker.status.jobs = parseInt(num);
 }
 
+async function killCommand(worker: Worker, signal: any, id: any) {
+  const name = `SIG${signal}`;
+  if (KILL_SIGNALS.includes(name) === false) return;
+  for (const child of worker._children) {
+    if (child.job !== null && String(child.job.id) === String(id)) child.kill(name as NodeJS.Signals);
+  }
+}
+
 async function spareCommand(worker: Worker, num: any) {
   if (/^\d+$/.test(String(num)) === true) worker.status.spare = parseInt(num);
+}
+
+async function stopCommand(worker: Worker, id: any) {
+  await killCommand(worker, 'KILL', id);
 }

@@ -1,12 +1,20 @@
 import type {MojoApp} from '@mojojs/core';
 import {parseArgs} from 'node:util';
+import {isChild, performForWorker} from '../../child.ts';
+
+const QUIT_TIMEOUT = 10000;
 
 /**
  * Minion worker command.
  */
 export default async function workerCommand(app: MojoApp, args: string[]): Promise<void> {
   const minion = app.models.minion;
-  const worker = minion.worker();
+
+  minion.addJobHook('job:before', (minion, job) => {
+    minion.app.log.trace(`Performing job "${job.id}" with task "${job.task}"`);
+  });
+
+  if (isChild() === true) return await performForWorker(minion);
 
   const {values} = parseArgs({
     args: args.slice(1),
@@ -14,8 +22,10 @@ export default async function workerCommand(app: MojoApp, args: string[]): Promi
       'command-interval': {type: 'string', short: 'C'},
       'dequeue-timeout': {type: 'string', short: 'D'},
       'dispatch-interval': {type: 'string'},
+      fork: {type: 'boolean', default: true},
       'heartbeat-interval': {type: 'string', short: 'I'},
       jobs: {type: 'string', short: 'j'},
+      'jobs-per-child': {type: 'string'},
       limit: {type: 'string', short: 'L', multiple: true},
       queue: {type: 'string', short: 'q', multiple: true},
       'repair-interval': {type: 'string', short: 'R'},
@@ -26,6 +36,7 @@ export default async function workerCommand(app: MojoApp, args: string[]): Promi
   });
 
   // Intervals are in seconds on the command line
+  const worker = minion.worker({fork: values.fork});
   const status = worker.status;
   if (values['command-interval'] !== undefined) status.commandInterval = toNumber(values['command-interval']) * 1000;
   if (values['dequeue-timeout'] !== undefined) status.dequeueTimeout = toNumber(values['dequeue-timeout']) * 1000;
@@ -36,6 +47,7 @@ export default async function workerCommand(app: MojoApp, args: string[]): Promi
     status.heartbeatInterval = toNumber(values['heartbeat-interval']) * 1000;
   }
   if (values.jobs !== undefined) status.jobs = toNumber(values.jobs);
+  if (values['jobs-per-child'] !== undefined) status.jobsPerChild = toNumber(values['jobs-per-child']);
   for (const limit of values.limit ?? []) {
     const match = limit.match(/^(\S+)=(\d+)$/);
     if (match === null) throw new Error(`Invalid limit "${limit}"`);
@@ -46,14 +58,24 @@ export default async function workerCommand(app: MojoApp, args: string[]): Promi
   if (values.spare !== undefined) status.spare = toNumber(values.spare);
   if (values['spare-min-priority'] !== undefined) status.spareMinPriority = toNumber(values['spare-min-priority']);
 
-  minion.addJobHook('job:before', (minion, job) => {
-    minion.app.log.trace(`Performing job "${job.id}" with task "${job.task}"`);
-  });
-
-  process.on('SIGINT', () => worker.stop());
-  process.on('SIGTERM', () => worker.stop());
-
   await worker.start();
+
+  await new Promise<void>(resolve => {
+    const stop = () => resolve(worker.stop());
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+
+    // Stop immediately without waiting for jobs to finish
+    if (worker.fork === true) {
+      process.on('SIGQUIT', () => {
+        stop();
+        worker._children.forEach(child => child.kill('SIGKILL'));
+
+        // Results cannot be stored if the database is not available
+        setTimeout(() => process.exit(1), QUIT_TIMEOUT).unref();
+      });
+    }
+  });
 }
 
 workerCommand.description = 'Start Minion worker';
@@ -63,6 +85,8 @@ workerCommand.usage = `Usage: APPLICATION minion-worker [OPTIONS]
   node index.js minion-worker -I15 -C 5 -R 3600 -j 10
   node index.js minion-worker -q important -q default
   node index.js minion-worker -L foo=2 -L bar=5
+  node index.js minion-worker --jobs-per-child 100
+  node index.js minion-worker --no-fork -j 100
 
 Options:
   -C, --command-interval <seconds>     Worker remote control command interval,
@@ -76,8 +100,14 @@ Options:
   -j, --jobs <number>                  Maximum number of jobs to perform
                                        concurrently (not including spare
                                        slots), defaults to 4
+      --jobs-per-child <number>        Replace child processes after this many
+                                       jobs, defaults to 0, which means they
+                                       are used until the worker stops
   -L, --limit <name>=<number>          Limit number of jobs for a specific
                                        task
+      --no-fork                        Perform all jobs concurrently in the
+                                       worker process, instead of one child
+                                       process for every job slot
   -q, --queue <name>                   One or more queues to get jobs from,
                                        defaults to "default"
   -R, --repair-interval <seconds>      Repair interval, up to half of this

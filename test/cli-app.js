@@ -503,13 +503,17 @@ test('Command app', skip, async t => {
     await t.test('Signals', async () => {
       const id = await minion.enqueue('test');
 
+      let stopped;
       const output = await captureOutput(async () => {
-        await app.cli.start(
+        stopped = app.cli.start(
           'minion-worker',
+          '--no-fork',
           '--heartbeat-interval',
           '0',
           '--jobs',
           '2',
+          '--jobs-per-child',
+          '5',
           '--spare',
           '3',
           '--queue',
@@ -531,16 +535,16 @@ test('Command app', skip, async t => {
           '--spare-min-priority',
           '3'
         );
+        const result = await minion.result(id, {interval: 100});
+        assert.equal(result.state, 'finished');
       });
       assert.equal(output.toString(), '');
-
-      const result = await minion.result(id);
-      assert.equal(result.state, 'finished');
 
       assert.equal(await minion.workers().total(), 1);
       const worker = await minion.workers().next();
       const status = worker.status;
       assert.equal(status.jobs, 2);
+      assert.equal(status.jobsPerChild, 5);
       assert.equal(status.spare, 3);
       assert.equal(status.type, 'Node.js');
       assert.deepEqual(status.queues, ['important', 'default']);
@@ -560,13 +564,12 @@ test('Command app', skip, async t => {
         process.kill(process.pid, 'SIGINT');
       }
 
-      while ((await minion.workers().total()) > 0) {
-        // Just wait for the worker to stop
-      }
+      await stopped;
+      assert.equal(await minion.workers().total(), 0);
     });
 
     await t.test('Stop gracefully with SIGTERM', async () => {
-      await app.cli.start('minion-worker', '--dequeue-timeout', '1');
+      const stopped = app.cli.start('minion-worker', '--no-fork', '--dequeue-timeout', '1');
       while ((await minion.workers().total()) === 0) {
         // Just wait for the worker to start
       }
@@ -578,9 +581,8 @@ test('Command app', skip, async t => {
         process.kill(process.pid, 'SIGTERM');
       }
 
-      while ((await minion.workers().total()) > 0) {
-        // Just wait for the worker to stop
-      }
+      await stopped;
+      assert.equal(await minion.workers().total(), 0);
     });
   });
 

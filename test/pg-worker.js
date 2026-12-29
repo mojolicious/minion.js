@@ -99,6 +99,197 @@ test('Worker', skip, async t => {
     await dispatcher.stop();
   });
 
+  await t.test('Heartbeats while all slots are in use', async () => {
+    const status = {heartbeatInterval: 100, jobs: 1, queues: ['busy'], spare: 0};
+    const busy = await minion.worker({status}).start();
+    let release;
+    minion.addTask('busy', () => new Promise(resolve => (release = resolve)));
+    const id = await minion.enqueue('busy', [], {queue: 'busy'});
+    while (release === undefined) await setTimeout(50);
+
+    const before = (await busy.info()).notified;
+    await setTimeout(1500);
+    assert.ok((await busy.info()).notified > before);
+
+    release();
+    await busy.stop();
+    assert.equal((await (await minion.job(id)).info()).state, 'finished');
+  });
+
+  await t.test('Pause and resume', async () => {
+    const paused = await minion
+      .worker({status: {commandInterval: 100, dequeueTimeout: 100, queues: ['paused']}})
+      .start();
+    while (paused.id === null) await setTimeout(50);
+    await minion.broadcast('jobs', [0], [paused.id]);
+    await minion.broadcast('spare', [0], [paused.id]);
+    while (paused.status.jobs !== 0) await setTimeout(50);
+    const id = await minion.enqueue('test', [], {queue: 'paused'});
+    await setTimeout(500);
+    assert.equal((await (await minion.job(id)).info()).state, 'inactive');
+
+    await minion.broadcast('jobs', [1], [paused.id]);
+    assert.equal((await minion.result(id, {interval: 100})).state, 'finished');
+    await paused.stop();
+  });
+
+  await t.test('Stop with active job', async () => {
+    let started = false;
+    minion.addTask('stopping', async () => {
+      started = true;
+      await setTimeout(300);
+    });
+    const stopping = await minion.worker({status: {queues: ['stopping']}}).start();
+    const id = await minion.enqueue('stopping', [], {queue: 'stopping'});
+    while (started === false) await setTimeout(10);
+
+    const before = Date.now();
+    await stopping.stop();
+    assert.ok(Date.now() - before < 3000);
+    assert.equal((await (await minion.job(id)).info()).state, 'finished');
+    assert.equal(stopping.id, null);
+  });
+
+  await t.test('Stop while waiting for jobs', async () => {
+    const waiting = await minion.worker({status: {dequeueTimeout: 60000, queues: ['waiting']}}).start();
+    await setTimeout(500);
+    const before = Date.now();
+    await waiting.stop();
+    assert.ok(Date.now() - before < 3000);
+  });
+
+  await t.test('Finished jobs free up slots right away', async () => {
+    minion.addTask('short', async () => await setTimeout(100));
+    for (const limits of [{}, {short: 1}]) {
+      const status = {dequeueTimeout: 60000, jobs: limits.short === 1 ? 4 : 1, limits, queues: ['short']};
+      const ids = [];
+      for (let i = 0; i < 5; i++) ids.push(await minion.enqueue('short', [], {queue: 'short'}));
+      const before = Date.now();
+      const short = await minion.worker({status}).start();
+      for (const id of ids) assert.equal((await minion.result(id, {interval: 50})).state, 'finished');
+      assert.ok(Date.now() - before < 5000);
+      await short.stop();
+    }
+  });
+
+  await t.test('Database errors', async () => {
+    const unstable = new Minion(pg);
+    unstable.app.log.level = 'fatal';
+    let performed = 0;
+    unstable.addTask('unstable', async () => {
+      performed++;
+    });
+
+    // Fail once for every method
+    const backend = unstable.backend;
+    const failed = [];
+    for (const method of ['dequeue', 'finishJob', 'unregisterWorker']) {
+      const original = backend[method];
+      backend[method] = async () => {
+        failed.push(method);
+        backend[method] = original;
+        throw new Error('Connection lost');
+      };
+    }
+
+    const worker = await unstable.worker({status: {dequeueTimeout: 100, queues: ['unstable']}}).start();
+    const id = await unstable.enqueue('unstable', [], {queue: 'unstable'});
+    assert.equal((await unstable.result(id, {interval: 100})).state, 'finished');
+    await worker.stop();
+    assert.equal(worker.isRunning, false);
+    assert.equal(performed, 1);
+    assert.deepEqual(failed, ['dequeue', 'finishJob', 'unregisterWorker']);
+    await worker.unregister();
+  });
+
+  await t.test('Restart', async () => {
+    const restarted = await minion.worker({status: {dequeueTimeout: 100, queues: ['restarted']}}).start();
+    while (restarted.id === null) await setTimeout(50);
+    const before = restarted.id;
+    await restarted.stop();
+    assert.equal(restarted.id, null);
+    await restarted.start();
+    const id = await minion.enqueue('test', [], {queue: 'restarted'});
+    assert.equal((await minion.result(id, {interval: 50})).state, 'finished');
+    assert.notEqual(restarted.id, before);
+    await restarted.stop();
+  });
+
+  await t.test('Connection lost after job has been assigned', async () => {
+    const unstable = new Minion(pg);
+    unstable.app.log.level = 'fatal';
+    unstable.addTask('lost', async () => {});
+    const backend = unstable.backend;
+    const original = backend.dequeue;
+    let lost;
+    backend.dequeue = async function (...args) {
+      const job = await original.apply(this, args);
+      if (job === null || lost !== undefined) return job;
+      lost = job;
+      throw new Error('Connection lost');
+    };
+
+    const worker = await unstable.worker({status: {dequeueTimeout: 100, queues: ['lost']}}).start();
+    const id = await unstable.enqueue('lost', [], {queue: 'lost'});
+    const result = await unstable.result(id, {interval: 50});
+    assert.equal(lost.id, id);
+    assert.equal(result.state, 'finished');
+    assert.equal(result.attempts, 1);
+    assert.equal(result.retries, 1);
+    await worker.stop();
+  });
+
+  await t.test('Failed maintenance does not prevent jobs from being performed', async () => {
+    const unstable = new Minion(pg);
+    unstable.app.log.level = 'fatal';
+    unstable.addTask('maintained', async () => {});
+    for (const method of ['dispatchSchedules', 'repair']) {
+      unstable.backend[method] = async () => {
+        throw new Error('Canceling statement due to statement timeout');
+      };
+    }
+    let called = false;
+    const commands = {
+      broken: async () => {
+        throw new Error('Broken command');
+      },
+      working: async () => {
+        called = true;
+      }
+    };
+
+    const status = {commandInterval: 100, dequeueTimeout: 100, queues: ['maintained']};
+    const worker = await unstable.worker({commands, status}).start();
+    const id = await unstable.enqueue('maintained', [], {queue: 'maintained'});
+    assert.equal((await unstable.result(id, {interval: 50})).state, 'finished');
+    await pg.query`
+      UPDATE minion_workers SET inbox = ${JSON.stringify([['broken'], ['working']])}::JSONB WHERE id = ${worker.id}
+    `;
+    while (called === false) await setTimeout(50);
+    await worker.stop();
+  });
+
+  await t.test('Result that cannot be stored', async () => {
+    const unstable = new Minion(pg);
+    unstable.app.log.level = 'fatal';
+    unstable.addTask('invalid', async () => {
+      throw new Error('Null character: \0');
+    });
+    const id = await unstable.enqueue('invalid');
+    await unstable.performJobs({tasks: ['invalid']});
+    assert.equal((await (await unstable.job(id)).info()).result, 'Job result could not be stored');
+  });
+
+  await t.test('Queue is no longer in use', async () => {
+    const ended = new Minion(process.env.TEST_ONLINE);
+    ended.app.log.level = 'fatal';
+    ended.backend.pg.searchPath = ['minion_worker_test'];
+    const worker = await ended.worker().start();
+    while (worker.id === null) await setTimeout(50);
+    await ended.end();
+    while (worker.isRunning === true) await setTimeout(50);
+  });
+
   assert.equal(worker.isRunning, true);
   await worker.stop();
   assert.equal(worker.isRunning, false);

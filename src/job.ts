@@ -1,6 +1,9 @@
 import type Minion from './minion.ts';
 import type {JobInfo, MinionArgs, MinionJob, MinionJobId, RetryOptions} from './types.ts';
 import type {MojoApp} from '@mojojs/core';
+import {setTimeout as sleep} from 'node:timers/promises';
+
+const MAX_STORE_DELAY = 30000;
 
 /**
  * Minion job class.
@@ -114,14 +117,22 @@ export class Job {
   }
 
   /**
-   * Perform job and wait for it to finish. Note that this method should only be used to implement custom workers.
+   * Perform job and wait for it to finish. If the database is not available, storing the result is attempted repeatedly
+   * until it is again. Note that this method should only be used to implement custom workers.
    */
   async perform(): Promise<void> {
+    let store = () => this.finish();
     try {
       await this.execute();
-      await this.finish();
     } catch (error) {
-      await this.fail(error);
+      store = () => this.fail(error);
+    }
+
+    try {
+      await this._store(store);
+    } catch (error: any) {
+      this.app.log.error(error);
+      await this._store(() => this.fail('Job result could not be stored'));
     }
   }
 
@@ -145,4 +156,23 @@ export class Job {
   get minion(): Minion {
     return this._minion;
   }
+
+  // Results are too important to give up on them just because the database is not available
+  async _store(fn: () => Promise<boolean>): Promise<void> {
+    for (let delay = 250; ; delay = Math.min(delay * 2, MAX_STORE_DELAY)) {
+      try {
+        await fn();
+        return;
+      } catch (error: any) {
+        if (isInvalidResult(error) === true || this.minion.backend.isEnded === true) throw error;
+        this.app.log.error(error);
+        await sleep(delay);
+      }
+    }
+  }
+}
+
+// Values that cannot be serialized, or that PostgreSQL does not accept (like null characters)
+function isInvalidResult(error: any): boolean {
+  return error instanceof TypeError || error instanceof RangeError || /^(22|23|54)/.test(error?.code ?? '');
 }

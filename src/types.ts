@@ -10,6 +10,7 @@ export interface MinionBackend {
   failJob: (id: MinionJobId, retries: number, result?: any) => Promise<boolean>;
   finishJob: (id: MinionJobId, retries: number, result?: any) => Promise<boolean>;
   history: () => Promise<MinionHistory>;
+  isEnded?: boolean;
   listJobs: (offset: number, limit: number, options?: ListJobsOptions) => Promise<JobList>;
   listLocks: (offset: number, limit: number, options?: ListLocksOptions) => Promise<LockList>;
   listSchedules: (offset: number, limit: number, options?: ListSchedulesOptions) => Promise<ScheduleList>;
@@ -75,6 +76,7 @@ export interface MinionStatus {
   dispatchInterval: number;
   heartbeatInterval: number;
   jobs: number;
+  jobsPerChild: number;
   limits: Record<string, number>;
   performed: number;
   queues: string[];
@@ -89,6 +91,7 @@ export interface DequeueOptions {
   id?: MinionJobId;
   minPriority?: number;
   queues?: string[];
+  signal?: AbortSignal;
   tasks?: string[];
 }
 
@@ -161,6 +164,7 @@ export interface ScheduleOptions {
 
 export interface WorkerOptions {
   commands?: Record<string, MinionCommand>;
+  fork?: boolean;
   status?: Record<string, any>;
 }
 

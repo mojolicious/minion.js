@@ -153,26 +153,36 @@ export class PgBackend implements MinionBackend {
 
   /**
    * Wait a given amount of time in milliseconds for a job, dequeue it and transition from `inactive` to `active`
-   * state, or return `null` if queues were empty.
+   * state, or return `null` if queues were empty. Waiting can be interrupted with an `AbortSignal`.
    */
   async dequeue(id: MinionWorkerId, wait = 0, options: DequeueOptions = {}): Promise<DequeuedJob | null> {
     const job = await this._try(id, options);
     if (job !== null) return job;
 
+    const {signal} = options;
     const db = await this.pg.db();
     try {
       await db.listen('minion.job');
+
+      // Jobs might have been enqueued before we started listening
+      const job = await this._try(id, options);
+      if (job !== null) return job;
+
       let timer;
       await Promise.race([
         new Promise(resolve => db.on('notification', resolve)),
-        new Promise(resolve => (timer = setTimeout(resolve, wait)))
+        new Promise(resolve => (timer = setTimeout(resolve, wait))),
+        new Promise<void>(resolve => {
+          if (signal?.aborted === true) resolve();
+          signal?.addEventListener('abort', () => resolve(), {once: true});
+        })
       ]);
       clearTimeout(timer);
     } finally {
       await db.release();
     }
 
-    return await this._try(id, options);
+    return signal?.aborted === true ? null : await this._try(id, options);
   }
 
   /**
@@ -242,17 +252,31 @@ export class PgBackend implements MinionBackend {
 
   /**
    * Transition from `active` to `failed` state with or without a result, and if there are attempts remaining,
-   * transition back to `inactive` with a delay.
+   * transition back to `inactive` with a delay. Both happen in one transaction, so attempts cannot get lost.
    */
   async failJob(id: MinionJobId, retries: number, result?: any): Promise<boolean> {
-    return await this._update('failed', id, retries, result);
+    const db = await this.pg.db();
+    try {
+      const tx = await db.begin();
+      try {
+        const updated = await this._update(db, 'failed', id, retries, result);
+        if (updated === null) return false;
+        const success = await this._autoRetryJob(db, id, retries, updated.attempts, updated.task);
+        await tx.commit();
+        return success;
+      } finally {
+        await tx.rollback();
+      }
+    } finally {
+      await db.release();
+    }
   }
 
   /**
    * Transition from C<active> to `finished` state with or without a result.
    */
   async finishJob(id: MinionJobId, retries: number, result?: any): Promise<boolean> {
-    return await this._update('finished', id, retries, result);
+    return (await this._update(this.pg, 'finished', id, retries, result)) !== null;
   }
 
   /**
@@ -272,6 +296,13 @@ export class PgBackend implements MinionBackend {
       ORDER BY epoch ASC
     `;
     return {daily: results};
+  }
+
+  /**
+   * Check if the queue is no longer in use.
+   */
+  get isEnded(): boolean {
+    return this.pg.pool.ending;
   }
 
   /**
@@ -497,31 +528,7 @@ export class PgBackend implements MinionBackend {
    * Transition job back to `inactive` state, already `inactive` jobs may also be retried to change options.
    */
   async retryJob(id: MinionJobId, retries: number, options: RetryOptions = {}): Promise<boolean> {
-    const results = await this.pg.rawQuery(
-      `
-        UPDATE minion_jobs SET attempts = COALESCE($1, attempts), delayed = (NOW() + (INTERVAL '1 millisecond' * $2)),
-          expires =
-            CASE WHEN $3::BIGINT IS NOT NULL THEN
-              NOW() + (INTERVAL '1 millisecond' * $3::BIGINT)
-            ELSE
-              expires
-            END,
-          lax = COALESCE($4, lax), parents = COALESCE($5, parents), priority = COALESCE($6, priority),
-          queue = COALESCE($7, queue), retried = NOW(), retries = retries + 1, state = 'inactive'
-        WHERE id = $8 AND retries = $9
-      `,
-      options.attempts,
-      options.delay ?? 0,
-      options.expire,
-      options.lax,
-      options.parents,
-      options.priority,
-      options.queue,
-      id,
-      retries
-    );
-
-    return (results.count ?? 0) > 0;
+    return await this._retryJob(this.pg, id, retries, options);
   }
 
   /**
@@ -637,12 +644,25 @@ export class PgBackend implements MinionBackend {
     const migrations = pg.migrations;
     await migrations.fromFile(Path.currentFile().dirname().sibling('migrations', 'minion.sql'), {name: 'minion'});
     await migrations.migrate();
+
+    // With PostgreSQL 15+ the sequence is also unlogged, and would start over after a database crash, assigning ids of
+    // workers that are still running again (not a migration, to stay compatible with Perl Minion)
+    const unlogged = await pg.query`
+      SELECT 1 FROM pg_class WHERE oid = TO_REGCLASS('minion_workers_id_seq') AND relpersistence = 'u'
+    `;
+    if (unlogged.length > 0) await pg.query`ALTER SEQUENCE minion_workers_id_seq SET LOGGED`;
   }
 
-  async _autoRetryJob(id: number, retries: number, attempts: number, task?: string): Promise<boolean> {
+  async _autoRetryJob(
+    db: Pg | Database,
+    id: number,
+    retries: number,
+    attempts: number,
+    task?: string
+  ): Promise<boolean> {
     if (attempts <= 1) return true;
     const delay = this.minion.backoff(retries, task);
-    return this.retryJob(id, retries, {attempts: attempts > 1 ? attempts - 1 : 1, delay});
+    return await this._retryJob(db, id, retries, {attempts: attempts > 1 ? attempts - 1 : 1, delay});
   }
 
   async _enqueue(
@@ -673,6 +693,34 @@ export class PgBackend implements MinionBackend {
     );
 
     return results.first!.id;
+  }
+
+  async _retryJob(db: Pg | Database, id: MinionJobId, retries: number, options: RetryOptions = {}): Promise<boolean> {
+    const results = await db.rawQuery(
+      `
+        UPDATE minion_jobs SET attempts = COALESCE($1, attempts), delayed = (NOW() + (INTERVAL '1 millisecond' * $2)),
+          expires =
+            CASE WHEN $3::BIGINT IS NOT NULL THEN
+              NOW() + (INTERVAL '1 millisecond' * $3::BIGINT)
+            ELSE
+              expires
+            END,
+          lax = COALESCE($4, lax), parents = COALESCE($5, parents), priority = COALESCE($6, priority),
+          queue = COALESCE($7, queue), retried = NOW(), retries = retries + 1, state = 'inactive'
+        WHERE id = $8 AND retries = $9
+      `,
+      options.attempts,
+      options.delay ?? 0,
+      options.expire,
+      options.lax,
+      options.parents,
+      options.priority,
+      options.queue,
+      id,
+      retries
+    );
+
+    return (results.count ?? 0) > 0;
   }
 
   async _setPaused(name: string, paused: boolean): Promise<boolean> {
@@ -710,16 +758,20 @@ export class PgBackend implements MinionBackend {
     return results.first ?? null;
   }
 
-  async _update(state: 'finished' | 'failed', id: MinionJobId, retries: number, result?: any): Promise<boolean> {
+  async _update(
+    db: Pg | Database,
+    state: 'finished' | 'failed',
+    id: MinionJobId,
+    retries: number,
+    result?: any
+  ): Promise<UpdateResult | null> {
     const jsonResult = JSON.stringify(result);
-    const results = await this.pg.query<UpdateResult>`
+    const results = await db.query<UpdateResult>`
       UPDATE minion_jobs SET finished = NOW(), result = ${jsonResult}, state = ${state}
       WHERE id = ${id} AND retries = ${retries} AND state = 'active'
       RETURNING attempts, task
     `;
-
-    if (results.length <= 0) return false;
-    return state === 'failed' ? this._autoRetryJob(id, retries, results.first!.attempts, results.first!.task) : true;
+    return results.first ?? null;
   }
 }
 

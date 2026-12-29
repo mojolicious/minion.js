@@ -15,6 +15,9 @@ This package strictly follows [Semantic Versioning](https://semver.org).
   * `job.info()` and `worker.info()` now return `null` instead of `undefined` if the job or worker does not exist.
   * The TypeScript types of `expires`, `finished`, `retried`, `started` and `worker` in job information now include
     `null`, for jobs without these values.
+  * The `minion-worker` command now performs jobs in child processes, one for every job and spare slot in use. Use the
+    new `--no-fork` option to perform all jobs in the worker process again, especially if you rely on high concurrency
+    or on state shared between jobs.
 
 ### Features
 
@@ -24,6 +27,15 @@ This package strictly follows [Semantic Versioning](https://semver.org).
     dashboard.
   * Added `--tasks` and `--unlock` options to the `minion-job` command.
   * Added lock ids to the output of `minion-job --locks`.
+  * Added child processes to the `minion-worker` command, so jobs that block the event loop or crash no longer affect
+    the worker and other jobs.
+  * Added `fork` option to `minion.worker()`.
+  * Added `signal` option to `worker.dequeue()`, to interrupt waiting for a job.
+  * Added `jobsPerChild` status option to workers and `--jobs-per-child` option to the `minion-worker` command, to
+    replace child processes after a number of jobs.
+  * Added `stop` and `kill` remote control commands for jobs performed in child processes, which are also used by the
+    admin ui.
+  * Added support for the `QUIT` signal to the `minion-worker` command, to stop immediately.
 
 ### Bug Fixes
 
@@ -34,6 +46,44 @@ This package strictly follows [Semantic Versioning](https://semver.org).
     different schemas of the same database no longer block each other.
 
   * Fixed the `minion-worker` command to also stop gracefully when it receives a `TERM` signal.
+
+  * Fixed the `minion-worker` command to wait for the worker to stop before `app:stop` hooks run.
+
+  * Fixed workers blocking the event loop while waiting for the last jobs to finish before stopping.
+
+  * Fixed workers waiting for up to `dequeueTimeout` milliseconds before using free job slots again, after all of them
+    have been in use or a task limit has been reached.
+
+  * Fixed workers taking up to `dequeueTimeout` milliseconds to stop.
+
+  * Fixed workers not sending heartbeats while all job slots are in use, which could result in jobs being performed more
+    than once.
+
+  * Fixed workers that have been paused with the `jobs` and `spare` remote control commands not resuming.
+
+  * Fixed workers no longer performing jobs after a database error.
+
+  * Fixed workers stopping before the results of the last jobs have been stored.
+
+  * Fixed database errors while storing job results crashing the process, storing them is now attempted repeatedly until
+    the database is available again.
+
+  * Fixed jobs staying active forever if the database connection was lost while a worker was dequeuing them.
+
+  * Fixed remaining attempts getting lost if a worker was interrupted while a job transitioned to the `failed` state.
+
+  * Fixed worker ids starting over after a PostgreSQL 15+ server crash, which could result in multiple workers sharing
+    the same id. Requires `minion.update()` to be called once, which `minionPlugin` does automatically by default.
+
+  * Fixed workers blocking the event loop after being stopped and started again.
+
+  * Fixed workers not sending heartbeats for a while after the system clock has been adjusted.
+
+  * Fixed failed repairs preventing workers from performing jobs.
+
+  * Fixed failed remote control commands preventing the ones after them from being processed.
+
+  * Fixed jobs enqueued right before a worker started waiting for notifications not being performed right away.
 
 ## v3.0.0 (2026-11-04)
 

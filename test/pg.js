@@ -1543,6 +1543,59 @@ test('PostgreSQL backend', skip, async t => {
 
   await minion.end();
 
+  await t.test('Worker ids do not start over after a database crash', async () => {
+    await minion.update();
+    const results = await pg.query`
+      SELECT relpersistence FROM pg_class WHERE oid = TO_REGCLASS('minion_workers_id_seq')
+    `;
+    assert.equal(results.first.relpersistence, 'p');
+  });
+
+  await t.test('Attempts are not lost if a failed job cannot be retried', async () => {
+    const queue = 'atomic';
+    const id = await minion.enqueue('test', [], {attempts: 2, queue});
+    const worker = await minion.worker().register();
+    const job = await worker.dequeue(0, {queues: [queue], tasks: ['test']});
+    assert.equal(job.id, id);
+    const backend = minion.backend;
+    const original = backend._retryJob;
+    backend._retryJob = async () => {
+      throw new Error('Connection lost');
+    };
+    await assert.rejects(job.fail('First'), /Connection lost/);
+    backend._retryJob = original;
+    assert.equal((await job.info()).state, 'active');
+
+    assert.equal(await job.fail('Second'), true);
+    const info = await job.info();
+    assert.equal(info.state, 'inactive');
+    assert.equal(info.attempts, 1);
+    assert.equal(info.result, 'Second');
+    await job.remove();
+    await worker.unregister();
+  });
+
+  await t.test('Job enqueued right before listening for notifications', async () => {
+    const queue = 'gap';
+    const worker = await minion.worker().register();
+    const backend = minion.backend;
+    const original = backend._try;
+    let id;
+    backend._try = async function (...args) {
+      const job = await original.apply(this, args);
+      if (id === undefined) id = await minion.enqueue('test', [], {queue});
+      return job;
+    };
+    const before = Date.now();
+    const job = await worker.dequeue(30000, {queues: [queue], tasks: ['test']});
+    backend._try = original;
+    assert.equal(job.id, id);
+    assert.ok(Date.now() - before < 10000);
+    await job.finish();
+    await job.remove();
+    await worker.unregister();
+  });
+
   // Clean up once we are done
   await pg.query`DROP SCHEMA minion_backend_test CASCADE`;
 
