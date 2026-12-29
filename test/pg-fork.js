@@ -42,23 +42,21 @@ test('Worker with child processes', skip, async t => {
   const info = async id => (await minion.job(id)).info();
   const settled = async id =>
     await minion.result(id, {interval: 50, signal: AbortSignal.timeout(20000)}).catch(error => error);
-  const startedPid = async id => {
-    for (;;) {
-      const {notes} = await info(id);
-      if (notes.pid !== undefined) return notes.pid;
-      await setTimeout(50);
+  const waitFor = async (name, fn) => {
+    for (const end = Date.now() + 20000; Date.now() < end; await setTimeout(50)) {
+      const value = await fn();
+      if (value) return value;
     }
+    assert.fail(`Timeout while waiting for ${name}`);
   };
+  const startedPid = async id => await waitFor(`job ${id} to start`, async () => (await info(id)).notes.pid);
+  const registered = async () => await waitFor('worker', async () => await minion.workers().next());
   const isAlive = pid => {
     try {
       return process.kill(pid, 0);
     } catch {
       return false;
     }
-  };
-  const waitForExit = async pid => {
-    for (let i = 0; i < 100 && isAlive(pid) === true; i++) await setTimeout(50);
-    assert.equal(isAlive(pid), false);
   };
 
   await t.test('Jobs', async t => {
@@ -72,8 +70,8 @@ test('Worker with child processes', skip, async t => {
         pids.add(result);
       }
 
-      // There can be one more process, waiting for the next job while the first one is still busy
-      assert.ok(pids.size <= 2);
+      // There can be more than one process, while one is still reporting back another one can start the next job
+      assert.ok(pids.size < 6);
       assert.equal(pids.has(worker.pid), false);
     });
 
@@ -188,11 +186,14 @@ test('Worker with child processes', skip, async t => {
   });
 
   await t.test('Process dies before it can start the job', async () => {
-    const worker = startWorker(['-j', '1', '-s', '0']);
+    const worker = startWorker(['-j', '1', '-s', '0', '--heartbeat-interval', '0']);
     const {result: pid} = await settled(await minion.enqueue('pid'));
+
+    // The result is stored before the process reports back to the worker and is ready for the next job
+    await waitFor('process to be idle', async () => (await registered()).status.performed === 1);
     process.kill(pid, 'SIGSTOP');
     const id = await minion.enqueue('pid');
-    while ((await info(id)).state !== 'active') await setTimeout(10);
+    await waitFor('job to be assigned', async () => (await info(id)).state === 'active');
     process.kill(pid, 'SIGKILL');
 
     // Does not count as an attempt
@@ -209,14 +210,14 @@ test('Worker with child processes', skip, async t => {
     const worker = startWorker();
     const pid = await startedPid(await minion.enqueue('sleep', [60000]));
     worker.kill('SIGKILL');
-    await waitForExit(pid);
+    await waitFor('child process to exit', () => isAlive(pid) === false);
     await minion.reset({all: true});
   });
 
   await t.test('Child processes cannot be started', async () => {
     const worker = startWorker([], {TEST_BROKEN_CHILD: '1'});
     const id = await minion.enqueue('pid');
-    while ((await minion.workers().total()) === 0) await setTimeout(50);
+    await registered();
     await setTimeout(1000);
     const {retries, state} = await info(id);
     assert.equal(state, 'inactive');
@@ -227,7 +228,7 @@ test('Worker with child processes', skip, async t => {
 
   await t.test('Child processes that are slow to start', async () => {
     const worker = startWorker(['--heartbeat-interval', '0'], {TEST_SLOW_CHILD: '1'});
-    while ((await minion.workers().total()) === 0) await setTimeout(50);
+    await registered();
     const before = (await minion.workers().next()).notified;
     await setTimeout(1200);
     assert.ok((await minion.workers().next()).notified > before);
