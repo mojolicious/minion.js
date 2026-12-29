@@ -3,6 +3,8 @@
 
 This package strictly follows [Semantic Versioning](https://semver.org).
 
+## v4.0.1 (unreleased)
+
 ## v4.0.0 (2026-12-29)
 
 ### Breaking Changes
