@@ -40,7 +40,8 @@ test('Worker with child processes', skip, async t => {
     return worker;
   };
   const info = async id => (await minion.job(id)).info();
-  const settled = async id => await minion.result(id, {interval: 50, signal: AbortSignal.timeout(20000)}).catch(error => error);
+  const settled = async id =>
+    await minion.result(id, {interval: 50, signal: AbortSignal.timeout(20000)}).catch(error => error);
   const startedPid = async id => {
     for (;;) {
       const {notes} = await info(id);
