@@ -15,6 +15,7 @@ import type {
   LockOptions,
   LockList,
   MinionArgs,
+  MinionBackend,
   MinionHistory,
   MinionJobId,
   MinionScheduleId,
@@ -103,7 +104,7 @@ interface ScheduleResult {
 }
 
 interface ServerVersionResult {
-  server_version_num: number;
+  server_version_num: string;
 }
 
 interface UpdateResult {
@@ -114,7 +115,7 @@ interface UpdateResult {
 /**
  * Minion PostgreSQL backend class.
  */
-export class PgBackend {
+export class PgBackend implements MinionBackend {
   /**
    * Backend name.
    */
@@ -154,7 +155,7 @@ export class PgBackend {
    * Wait a given amount of time in milliseconds for a job, dequeue it and transition from `inactive` to `active`
    * state, or return `null` if queues were empty.
    */
-  async dequeue(id: MinionWorkerId, wait: number, options: DequeueOptions): Promise<DequeuedJob | null> {
+  async dequeue(id: MinionWorkerId, wait = 0, options: DequeueOptions = {}): Promise<DequeuedJob | null> {
     const job = await this._try(id, options);
     if (job !== null) return job;
 
@@ -260,7 +261,7 @@ export class PgBackend {
   async history(): Promise<MinionHistory> {
     // One index range scan per hour, instead of computing and grouping EXTRACT() for millions of rows
     const results = await this.pg.query<DailyHistory>`
-      SELECT EXTRACT(EPOCH FROM ts) AS epoch, j.failed_jobs, j.finished_jobs
+      SELECT EXTRACT(EPOCH FROM ts)::FLOAT8 AS epoch, j.failed_jobs, j.finished_jobs
       FROM GENERATE_SERIES(NOW() - INTERVAL '23 hour', NOW(), '1 hour') AS ts, LATERAL (
         SELECT COUNT(*) FILTER (WHERE state = 'failed') AS failed_jobs,
           COUNT(*) FILTER (WHERE state = 'finished') AS finished_jobs
@@ -284,10 +285,12 @@ export class PgBackend {
       AND (state != 'inactive' OR expires IS null OR expires > NOW())`;
     const values = [options.before, options.ids, options.notes, options.queues, options.states, options.tasks];
 
+    // Arrays of ids are returned as JSON, because BIGINT[] would be an array of strings
     const jobs = await this.pg.rawQuery<JobInfo>(
       `
-        SELECT id, args, attempts, ARRAY(SELECT id FROM minion_jobs WHERE parents @> ARRAY[j.id]) AS children, created,
-          delayed, expires, finished, lax, notes, parents, priority, queue, result, retried, retries, started, state,
+        SELECT id, args, attempts,
+          TO_JSON(ARRAY(SELECT id FROM minion_jobs WHERE parents @> ARRAY[j.id])) AS children, created, delayed, expires,
+          finished, lax, notes, TO_JSON(parents) AS parents, priority, queue, result, retried, retries, started, state,
           task, now() AS time, worker
         FROM minion_jobs AS j WHERE ${where} ORDER BY id DESC LIMIT $7 OFFSET $8
       `,
@@ -350,7 +353,7 @@ export class PgBackend {
     // Active jobs are collected in one pass, a subquery per worker would scan all active jobs again for every worker
     const results = await this.pg.rawQuery<ListWorkersResult>(
       `
-        SELECT w.id, w.notified, COALESCE(j.jobs, '{}') AS jobs, w.host, w.pid, w.status, w.started,
+        SELECT w.id, w.notified, TO_JSON(COALESCE(j.jobs, '{}')) AS jobs, w.host, w.pid, w.status, w.started,
           COUNT(*) OVER() AS total
         FROM minion_workers w LEFT JOIN (
           SELECT worker, ARRAY_AGG(id ORDER BY id) AS jobs FROM minion_jobs WHERE state = 'active' GROUP BY worker
@@ -578,7 +581,7 @@ export class PgBackend {
         (SELECT COUNT(DISTINCT worker) FROM minion_jobs WHERE state = 'active') AS active_workers,
         (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM minion_jobs_id_seq) AS enqueued_jobs,
         (SELECT COUNT(*) FROM minion_workers) AS workers,
-        EXTRACT(EPOCH FROM NOW() - PG_POSTMASTER_START_TIME()) AS uptime
+        EXTRACT(EPOCH FROM NOW() - PG_POSTMASTER_START_TIME())::FLOAT8 AS uptime
       FROM (
         -- One pass over all jobs, COUNT(DISTINCT) stays outside because it would prevent a parallel scan
         SELECT COUNT(*) FILTER (WHERE state = 'inactive' AND (expires IS NULL OR expires > NOW())) AS inactive_jobs,
@@ -629,7 +632,7 @@ export class PgBackend {
     const pg = this.pg;
 
     const version = (await pg.query<ServerVersionResult>`SHOW server_version_num`).first!.server_version_num;
-    if (version < 130000) throw new Error('PostgreSQL 13 or later is required');
+    if (parseInt(version) < 130000) throw new Error('PostgreSQL 13 or later is required');
 
     const migrations = pg.migrations;
     await migrations.fromFile(Path.currentFile().dirname().sibling('migrations', 'minion.sql'), {name: 'minion'});

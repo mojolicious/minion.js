@@ -3,13 +3,18 @@
 
 This package strictly follows [Semantic Versioning](https://semver.org).
 
-## v4.0.0 (unreleased)
+## v4.0.0 (2026-12-29)
 
 ### Breaking Changes
 
   * Removed support for Node.js versions older than 22.19.
   * Now requires version 6 of `@mojojs/core` and version 3 of `@mojojs/pg`. To upgrade, use those versions in your
     application as well, especially if you pass a `Pg` object to `Minion` or use `minion.backend.pg`.
+  * The ids in `parents` and `children` of jobs, and `jobs` of workers, are now numbers instead of strings. The same goes
+    for `uptime` in stats and `epoch` in the history. This also affects the JSON API of the admin ui.
+  * `job.info()` and `worker.info()` now return `null` instead of `undefined` if the job or worker does not exist.
+  * The TypeScript types of `expires`, `finished`, `retried`, `started` and `worker` in job information now include
+    `null`, for jobs without these values.
 
 ### Features
 
@@ -17,6 +22,8 @@ This package strictly follows [Semantic Versioning](https://semver.org).
   * Improved the admin ui dashboard with a glass design and a digital clock for the next schedule countdown.
   * Added recently finished jobs and an activity glint to the running tasks and longest running jobs on the admin ui
     dashboard.
+  * Added `--tasks` and `--unlock` options to the `minion-job` command.
+  * Added lock ids to the output of `minion-job --locks`.
 
 ### Bug Fixes
 
@@ -25,6 +32,8 @@ This package strictly follows [Semantic Versioning](https://semver.org).
 
   * Fixed `dispatchSchedules` in `PgBackend` to scope its advisory lock to the current schema, so Minion instances in
     different schemas of the same database no longer block each other.
+
+  * Fixed the `minion-worker` command to also stop gracefully when it receives a `TERM` signal.
 
 ## v3.0.0 (2026-11-04)
 

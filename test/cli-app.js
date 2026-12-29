@@ -44,7 +44,7 @@ test('Command app', skip, async t => {
       const output = await captureOutput(async () => {
         await app.cli.start('minion-job', '-L');
       });
-      assert.match(output.toString(), /baz.+\d+-\d+-\d+T.+bar.+\d+-\d+-\d+T.+foo.+\d+-\d+-\d+T/s);
+      assert.match(output.toString(), /^3 +baz +\d+-\d+-\d+T.+\n2 +bar +\d+-\d+-\d+T.+\n1 +foo +\d+-\d+-\d+T/);
 
       const output2 = await captureOutput(async () => {
         await app.cli.start('minion-job', '--locks', '-l', '1');
@@ -63,6 +63,38 @@ test('Command app', skip, async t => {
       });
       assert.match(output4.toString(), /baz.+\d+-\d+-\d+T.+foo.+\d+-\d+-\d+T/s);
       assert.doesNotMatch(output4.toString(), /bar/s);
+    });
+
+    await t.test('Unlock', async () => {
+      await minion.lock('first', 36000);
+      await minion.lock('second', 36000);
+
+      const output = await captureOutput(async () => {
+        await app.cli.start('minion-job', '-U', 'first');
+      });
+      assert.equal(output.toString(), '');
+      assert.equal(await minion.isLocked('first'), false);
+      assert.equal(await minion.isLocked('second'), true);
+
+      await app.cli.start('minion-job', '--unlock', 'second');
+      assert.equal(await minion.isLocked('second'), false);
+
+      const output2 = await captureOutput(async () => {
+        await app.cli.start('minion-job', '-U', 'does_not_exist');
+      });
+      assert.equal(output2.toString(), '');
+    });
+
+    await t.test('List tasks', async () => {
+      const output = await captureOutput(async () => {
+        await app.cli.start('minion-job', '-T');
+      });
+      assert.equal(output.toString(), 'test\n');
+
+      const output2 = await captureOutput(async () => {
+        await app.cli.start('minion-job', '--tasks');
+      });
+      assert.equal(output2.toString(), 'test\n');
     });
 
     await t.test('List workers', async () => {
@@ -88,7 +120,7 @@ test('Command app', skip, async t => {
       const output = await captureOutput(async () => {
         await app.cli.start('minion-job', '-w', '1');
       });
-      assert.match(output.toString(), /id: 1.+jobs:.+- '1'/s);
+      assert.match(output.toString(), /id: 1.+jobs:.+- 1/s);
 
       const output2 = await captureOutput(async () => {
         await app.cli.start('minion-job', '--workers', '1000');
@@ -219,7 +251,7 @@ test('Command app', skip, async t => {
       const output10 = await captureOutput(async () => {
         await app.cli.start('minion-job', '8');
       });
-      assert.match(output10.toString(), /parents:.+- '6'.+- '7'.+priority: 8.+queue: important.+task: test6/s);
+      assert.match(output10.toString(), /parents:.+- 6.+- 7.+priority: 8.+queue: important.+task: test6/s);
       const output11 = await captureOutput(async () => {
         await app.cli.start('minion-job', '-q', 'important');
       });
@@ -526,6 +558,24 @@ test('Command app', skip, async t => {
         process.emit('SIGINT');
       } else {
         process.kill(process.pid, 'SIGINT');
+      }
+
+      while ((await minion.workers().total()) > 0) {
+        // Just wait for the worker to stop
+      }
+    });
+
+    await t.test('Stop gracefully with SIGTERM', async () => {
+      await app.cli.start('minion-worker', '--dequeue-timeout', '1');
+      while ((await minion.workers().total()) === 0) {
+        // Just wait for the worker to start
+      }
+
+      // Windows has no signals
+      if (process.platform === 'win32') {
+        process.emit('SIGTERM');
+      } else {
+        process.kill(process.pid, 'SIGTERM');
       }
 
       while ((await minion.workers().total()) > 0) {

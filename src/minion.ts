@@ -42,7 +42,7 @@ export type {MinionJob, MinionWorker};
 
 export interface MinionOptions {
   app?: MojoApp;
-  backendClass?: any;
+  backendClass?: new (minion: Minion, config: any) => MinionBackend;
   missingAfter?: number;
   removeAfter?: number;
   stuckAfter?: number;
@@ -189,7 +189,7 @@ export default class Minion {
         await job.execute();
         await job.finish();
         return true;
-      } catch (error: any) {
+      } catch (error) {
         await job.fail(error);
         throw error;
       }

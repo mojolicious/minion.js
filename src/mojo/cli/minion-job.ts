@@ -35,6 +35,8 @@ export default async function jobCommand(app: MojoApp, args: string[]): Promise<
       state: {type: 'string', short: 'S', multiple: true},
       stats: {type: 'boolean', short: 's'},
       task: {type: 'string', short: 't', multiple: true},
+      tasks: {type: 'boolean', short: 'T'},
+      unlock: {type: 'string', short: 'U'},
       workers: {type: 'boolean', short: 'w'}
     },
     allowPositionals: true,
@@ -91,6 +93,16 @@ export default async function jobCommand(app: MojoApp, args: string[]): Promise<
   else if (values.enqueue !== undefined) {
     const id = await minion.enqueue(values.enqueue, minionArgs, options);
     stdout.write(`${id}\n`);
+  }
+
+  // List tasks
+  else if (values.tasks === true) {
+    stdout.write(tablify(Object.keys(minion.tasks).map(name => [name])));
+  }
+
+  // Release lock
+  else if (values.unlock !== undefined) {
+    await minion.unlock(values.unlock);
   }
 
   // List locks
@@ -169,7 +181,7 @@ async function listJobs(minion: Minion, limit = 100, offset = 0, options: ListJo
 
 async function listLocks(minion: Minion, limit = 100, offset = 0, options: ListLocksOptions): Promise<void> {
   const locks = (await minion.backend.listLocks(offset, limit, options)).locks;
-  process.stdout.write(tablify(locks.map(lock => [lock.name, lock.expires.toISOString()])));
+  process.stdout.write(tablify(locks.map(lock => [lock.id.toString(), lock.name, lock.expires.toISOString()])));
 }
 
 async function listWorkers(minion: Minion, limit = 100, offset = 0): Promise<void> {
@@ -197,6 +209,8 @@ jobCommand.usage = `Usage: APPLICATION minion-job [OPTIONS] [IDS]
   node index.js minion-job -n '["test"]'
   node index.js minion-job -L
   node index.js minion-job -L some_lock some_other_lock
+  node index.js minion-job -U some_lock
+  node index.js minion-job -T
   node index.js minion-job -b jobs -a '[12]'
   node index.js minion-job -b jobs -a '[12]' 23 24 25
 
@@ -233,7 +247,9 @@ Options:
       --remove-failed           Remove all failed jobs at once
   -S, --state <name>            List only jobs in these states
   -s, --stats                   Show queue statistics
+  -T, --tasks                   List available tasks
   -t, --task <name>             List only jobs for these tasks
+  -U, --unlock <name>           Release named lock
   -w, --workers                 List workers instead of jobs, or show
                                 information for a specific worker
   -x, --lax                     Jobs this job depends on may also have failed

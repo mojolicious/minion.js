@@ -2,14 +2,14 @@ import type {Job} from './job.ts';
 import type {Worker} from './worker.ts';
 
 export interface MinionBackend {
-  broadcast: (command: string, args?: any[], ids?: MinionJobId[]) => Promise<boolean>;
+  broadcast: (command: string, args?: any[], ids?: MinionWorkerId[]) => Promise<boolean>;
   dequeue: (id: MinionWorkerId, wait?: number, options?: DequeueOptions) => Promise<DequeuedJob | null>;
   dispatchSchedules: () => Promise<DispatchedSchedule[]>;
   end: () => Promise<void>;
   enqueue: (task: string, args?: MinionArgs, options?: EnqueueOptions) => Promise<MinionJobId>;
   failJob: (id: MinionJobId, retries: number, result?: any) => Promise<boolean>;
   finishJob: (id: MinionJobId, retries: number, result?: any) => Promise<boolean>;
-  history: () => Promise<any>;
+  history: () => Promise<MinionHistory>;
   listJobs: (offset: number, limit: number, options?: ListJobsOptions) => Promise<JobList>;
   listLocks: (offset: number, limit: number, options?: ListLocksOptions) => Promise<LockList>;
   listSchedules: (offset: number, limit: number, options?: ListSchedulesOptions) => Promise<ScheduleList>;
@@ -19,7 +19,7 @@ export interface MinionBackend {
   note: (id: MinionJobId, merge: Record<string, any>) => Promise<boolean>;
   pauseSchedule: (name: string) => Promise<boolean>;
   receive: (id: MinionWorkerId) => Promise<Array<[string, ...any[]]>>;
-  registerWorker: (id?: MinionWorkerId, options?: RegisterWorkerOptions) => Promise<number>;
+  registerWorker: (id?: MinionWorkerId, options?: RegisterWorkerOptions) => Promise<MinionWorkerId>;
   removeJob: (id: MinionJobId) => Promise<boolean>;
   repair: () => Promise<void>;
   reset: (options: ResetOptions) => Promise<void>;
@@ -32,7 +32,7 @@ export interface MinionBackend {
     args?: MinionArgs,
     options?: ScheduleOptions
   ) => Promise<MinionScheduleId>;
-  stats: () => Promise<any>;
+  stats: () => Promise<MinionStats>;
   unlock: (name: string) => Promise<boolean>;
   unregisterWorker: (id: MinionWorkerId) => Promise<void>;
   unschedule: (name: string) => Promise<boolean>;
@@ -81,6 +81,7 @@ export interface MinionStatus {
   repairInterval: number;
   spare: number;
   spareMinPriority: number;
+  type: string;
   [key: string]: any;
 }
 
@@ -188,8 +189,8 @@ export interface JobInfo {
   children: MinionJobId[];
   created: Date;
   delayed: Date;
-  expires: Date;
-  finished: Date;
+  expires: Date | null;
+  finished: Date | null;
   id: MinionJobId;
   lax: boolean;
   notes: Record<string, any>;
@@ -197,13 +198,13 @@ export interface JobInfo {
   priority: number;
   queue: string;
   result: any;
-  retried: Date;
+  retried: Date | null;
   retries: number;
-  started: Date;
+  started: Date | null;
   state: MinionStates;
   task: string;
   time: Date;
-  worker: MinionWorkerId;
+  worker: MinionWorkerId | null;
 }
 
 export interface JobList {
@@ -250,7 +251,7 @@ export interface WorkerInfo {
   id: MinionWorkerId;
   host: string;
   jobs: MinionJobId[];
-  notified?: Date;
+  notified: Date;
   pid: number;
   started: Date;
   status: Record<string, any>;

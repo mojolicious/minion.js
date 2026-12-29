@@ -43,12 +43,12 @@ test('PostgreSQL backend', skip, async t => {
     await worker.register();
     assert.deepEqual((await worker.info()).notified > notified, true);
     await worker.unregister();
-    assert.ok(!(await worker.info()));
+    assert.equal(await worker.info(), null);
     await worker.register();
     assert.notEqual(worker.id, id);
     assert.equal((await worker.info()).host, os.hostname());
     await worker.unregister();
-    assert.ok(!(await worker.info()));
+    assert.equal(await worker.info(), null);
   });
 
   await t.test('Job results', async () => {
@@ -146,7 +146,7 @@ test('PostgreSQL backend', skip, async t => {
     `;
 
     await minion.repair();
-    assert.ok(!(await worker2.info()));
+    assert.equal(await worker2.info(), null);
     const info = await job.info();
     assert.equal(info.state, 'failed');
     assert.equal(info.result, 'Worker went away');
@@ -618,7 +618,7 @@ test('PostgreSQL backend', skip, async t => {
     assert.equal(stats.active_locks, 0);
     assert.equal(stats.schedules, 0);
     assert.equal(stats.inactive_schedules, 0);
-    assert.ok(stats.uptime);
+    assert.equal(typeof stats.uptime, 'number');
 
     await minion.schedule('stats_test', '@daily', 'test');
     await minion.schedule('stats_test2', '@daily', 'test');
@@ -688,10 +688,10 @@ test('PostgreSQL backend', skip, async t => {
     assert.equal(history.daily[23].failed_jobs + history.daily[22].failed_jobs, 1);
     assert.equal(history.daily[0].finished_jobs, 0);
     assert.equal(history.daily[0].failed_jobs, 0);
-    assert.ok(history.daily[0].epoch);
-    assert.ok(history.daily[1].epoch);
-    assert.ok(history.daily[12].epoch);
-    assert.ok(history.daily[23].epoch);
+    assert.equal(typeof history.daily[0].epoch, 'number');
+    assert.equal(typeof history.daily[1].epoch, 'number');
+    assert.equal(typeof history.daily[12].epoch, 'number');
+    assert.equal(typeof history.daily[23].epoch, 'number');
   });
 
   await t.test('List jobs', async () => {
@@ -825,7 +825,7 @@ test('PostgreSQL backend', skip, async t => {
     assert.deepEqual(await worker.dequeue(), null);
     await worker.register();
     const job = await worker.dequeue();
-    assert.deepEqual((await worker.info()).jobs.map(Number), [id]);
+    assert.deepEqual((await worker.info()).jobs, [id]);
     assert.deepEqual((await job.info()).created instanceof Date, true);
     assert.deepEqual((await job.info()).started instanceof Date, true);
     assert.deepEqual((await job.info()).time instanceof Date, true);
@@ -876,7 +876,7 @@ test('PostgreSQL backend', skip, async t => {
     assert.ok(await job4.finish());
     assert.ok(await job4.remove());
     assert.equal(await job4.retry(), false);
-    assert.ok(!(await job4.info()));
+    assert.equal(await job4.info(), null);
 
     const id2 = await minion.enqueue('add', [6, 5]);
     const job5 = await minion.job(id2);
@@ -890,7 +890,7 @@ test('PostgreSQL backend', skip, async t => {
     assert.equal(job6.id, id2);
     assert.ok(await job6.fail());
     assert.ok(await job6.remove());
-    assert.ok(!(await job6.info()));
+    assert.equal(await job6.info(), null);
 
     const id3 = await minion.enqueue('add', [5, 5]);
     const job7 = await minion.job(id3);
@@ -1250,11 +1250,11 @@ test('PostgreSQL backend', skip, async t => {
     const id3 = await minion.enqueue('test', [], {parents: [id, id2]});
     const job = await worker.dequeue();
     assert.equal(job.id, id);
-    assert.deepEqual((await job.info()).children.map(Number), [id3]);
+    assert.deepEqual((await job.info()).children, [id3]);
     assert.deepEqual((await job.info()).parents, []);
     const job2 = await worker.dequeue();
     assert.equal(job2.id, id2);
-    assert.deepEqual((await job2.info()).children.map(Number), [id3]);
+    assert.deepEqual((await job2.info()).children, [id3]);
     assert.deepEqual((await job2.info()).parents, []);
     assert.ok(!(await worker.dequeue()));
     assert.ok(await job.finish());
@@ -1268,7 +1268,7 @@ test('PostgreSQL backend', skip, async t => {
     const job4 = await worker.dequeue();
     assert.equal(job4.id, id3);
     assert.deepEqual((await job4.info()).children, []);
-    assert.deepEqual((await job4.info()).parents.map(Number), [id, id2]);
+    assert.deepEqual((await job4.info()).parents, [id, id2]);
     assert.equal((await minion.stats()).finished_jobs, 2);
     await minion.repair();
     assert.equal((await minion.stats()).finished_jobs, 2);
@@ -1285,10 +1285,10 @@ test('PostgreSQL backend', skip, async t => {
     const id5 = await minion.enqueue('test', [], {parents: [-1]});
     const job6 = await worker.dequeue();
     assert.equal(job6.id, id5);
-    assert.deepEqual((await job6.info()).parents.map(Number), [-1]);
+    assert.deepEqual((await job6.info()).parents, [-1]);
     assert.ok(await job6.retry({parents: [-1, -2]}));
     const job7 = await worker.dequeue();
-    assert.deepEqual((await job7.info()).parents.map(Number), [-1, -2]);
+    assert.deepEqual((await job7.info()).parents, [-1, -2]);
     assert.ok(await job7.finish());
 
     const id6 = await minion.enqueue('test');
@@ -1313,11 +1313,11 @@ test('PostgreSQL backend', skip, async t => {
     const id3 = await minion.enqueue('test', [], {lax: true, parents: [id, id2]});
     const job = await worker.dequeue();
     assert.equal(job.id, id);
-    assert.deepEqual((await job.info()).children.map(Number), [id3]);
+    assert.deepEqual((await job.info()).children, [id3]);
     assert.deepEqual((await job.info()).parents, []);
     const job2 = await worker.dequeue();
     assert.equal(job2.id, id2);
-    assert.deepEqual((await job2.info()).children.map(Number), [id3]);
+    assert.deepEqual((await job2.info()).children, [id3]);
     assert.deepEqual((await job2.info()).parents, []);
     assert.ok(!(await worker.dequeue()));
     assert.ok(await job.finish());
@@ -1326,7 +1326,7 @@ test('PostgreSQL backend', skip, async t => {
     const job3 = await worker.dequeue();
     assert.equal(job3.id, id3);
     assert.deepEqual((await job3.info()).children, []);
-    assert.deepEqual((await job3.info()).parents.map(Number), [id, id2]);
+    assert.deepEqual((await job3.info()).parents, [id, id2]);
     assert.ok(await job3.finish());
 
     const id4 = await minion.enqueue('test');
@@ -1340,7 +1340,7 @@ test('PostgreSQL backend', skip, async t => {
     const job5 = await worker.dequeue();
     assert.equal(job5.id, id5);
     assert.deepEqual((await job5.info()).children, []);
-    assert.deepEqual((await job5.info()).parents.map(Number), [id4]);
+    assert.deepEqual((await job5.info()).parents, [id4]);
     assert.ok(await job5.finish());
     assert.ok(await job4.remove());
 

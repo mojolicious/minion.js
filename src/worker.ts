@@ -85,7 +85,7 @@ export class Worker {
     const id = this._id;
     if (id === undefined) return null;
     const list = await this.minion.backend.listWorkers(0, 1, {ids: [id]});
-    return list.workers[0];
+    return list.workers[0] ?? null;
   }
 
   /**

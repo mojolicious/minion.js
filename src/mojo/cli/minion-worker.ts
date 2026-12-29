@@ -51,6 +51,7 @@ export default async function workerCommand(app: MojoApp, args: string[]): Promi
   });
 
   process.on('SIGINT', () => worker.stop());
+  process.on('SIGTERM', () => worker.stop());
 
   await worker.start();
 }

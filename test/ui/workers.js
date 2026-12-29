@@ -29,7 +29,7 @@ test('Minion admin UI - workers', skipUnlessOnline, async t => {
       assert.equal(await details.isVisible(), false, 'details are collapsed');
       await rows(page).nth(1).getByRole('button', {name: 'Show details'}).click();
       await details.waitFor();
-      assert.match(await details.innerText(), /^jobs:\n {2}- '4'$/m, 'right jobs');
+      assert.match(await details.innerText(), /^jobs:\n {2}- 4$/m, 'right jobs');
       assert.match(await details.innerText(), /^host: /m, 'has host');
     });
 

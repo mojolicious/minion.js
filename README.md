@@ -720,6 +720,12 @@ $ node index.js minion-job -e foo -a '[23, "bar"]'
 # Retry job in the foreground and perform it right away (very useful for debugging)
 $ node index.js minion-job -f 10023
 
+# List available tasks
+$ node index.js minion-job -T
+
+# Release a named lock
+$ node index.js minion-job -U some_lock
+
 # Reduce concurrency of worker 23 to two jobs
 $ node index.js minion-job -b jobs -a '[2]' 23
 ```
@@ -737,7 +743,7 @@ $ node index.js minion-schedule -R daily_cleanup
 ```
 
 Worker processes started with `minion-worker` stop gracefully after finishing their current jobs when they receive an
-`INT` signal.
+`INT` or `TERM` signal.
 
 You can also add an admin ui to your application by loading `minionAdminPlugin`, to manage jobs, locks, schedules and
 workers. Just make sure to secure access before making your application publicly accessible. Actions in the admin ui

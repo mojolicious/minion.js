@@ -76,8 +76,8 @@ export class Job {
    * Get job information.
    */
   async info(): Promise<JobInfo | null> {
-    const info = (await this.minion.backend.listJobs(0, 1, {ids: [this.id]})).jobs[0];
-    return info === null ? null : info;
+    const list = await this.minion.backend.listJobs(0, 1, {ids: [this.id]});
+    return list.jobs[0] ?? null;
   }
 
   /**
@@ -120,7 +120,7 @@ export class Job {
     try {
       await this.execute();
       await this.finish();
-    } catch (error: any) {
+    } catch (error) {
       await this.fail(error);
     }
   }
