@@ -5,6 +5,7 @@ set -eu
 root=$(pwd)
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
+version() { node -p "require('$root/node_modules/$1/package.json').version"; }
 
 npm run clean
 npm run build
@@ -16,9 +17,11 @@ cd "$dir"
 npm init -y > /dev/null
 npm pkg set type=module
 npm install --no-audit --no-fund ./minionjs-core-*.tgz "@types/node@$(node -p 'process.versions.node.split(".")[0]')" \
-  "typescript@$(node -p "require('$root/node_modules/typescript/package.json').version")"
+  "typescript@$(version @typescript/native)" "@typescript/typescript6@$(version typescript)"
 
-npx tsc -p tsconfig.json
-npx tsc -p tsconfig.json --module preserve --moduleResolution bundler
+for tsc in tsc tsc6; do
+  npx $tsc -p tsconfig.json
+  npx $tsc -p tsconfig.json --module preserve --moduleResolution bundler
+done
 node app.js
 node app.ts

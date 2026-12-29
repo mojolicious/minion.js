@@ -1,10 +1,10 @@
+import test from 'node:test';
 import {app} from '../index.js';
 import Pg from '@mojojs/pg';
-import t from 'tap';
 
 const skip = process.env.TEST_ONLINE === undefined ? {skip: 'set TEST_ONLINE to enable this test'} : {};
 
-t.test('Linkcheck', skip, async t => {
+test('Linkcheck', skip, async t => {
   // Isolate tests
   const pg = new Pg(process.env.TEST_ONLINE, {searchPath: ['linkcheck_test']});
   await pg.query`DROP SCHEMA IF EXISTS linkcheck_test CASCADE`;
@@ -12,7 +12,8 @@ t.test('Linkcheck', skip, async t => {
 
   app.models.pg = pg;
 
-  const ua = await app.newTestUserAgent({tap: t, maxRedirects: 10});
+  const ua = await app.newTestUserAgent({maxRedirects: 10});
+  t.after(() => ua.stop());
 
   await t.test('Enqueue a background job', async () => {
     (await ua.getOk('/')).statusIs(200).elementExists('form input[type=url]');
@@ -36,8 +37,6 @@ t.test('Linkcheck', skip, async t => {
       .elementExistsNot('p')
       .elementExists('table');
   });
-
-  await ua.stop();
 
   // Clean up once we are done
   await pg.query`DROP SCHEMA linkcheck_test CASCADE`;

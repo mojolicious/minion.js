@@ -3,7 +3,13 @@
 
 This package strictly follows [Semantic Versioning](https://semver.org).
 
-## v3.1.0 (unreleased)
+## v4.0.0 (unreleased)
+
+### Breaking Changes
+
+  * Removed support for Node.js versions older than 22.19.
+  * Now requires version 6 of `@mojojs/core` and version 3 of `@mojojs/pg`. To upgrade, use those versions in your
+    application as well, especially if you pass a `Pg` object to `Minion` or use `minion.backend.pg`.
 
 ### Features
 

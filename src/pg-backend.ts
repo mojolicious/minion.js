@@ -187,7 +187,7 @@ export class PgBackend {
         const lock = await db.query<AdvisoryLockResult>`
           SELECT pg_try_advisory_xact_lock(hashtext(CONCAT('minion.schedules.', CURRENT_SCHEMA()))) AS locked
         `;
-        if (lock.first.locked === false) return [];
+        if (lock.first!.locked === false) return [];
 
         const due = await db.query<DueScheduleResult>`
           SELECT id, args, attempts, cron, expire::BIGINT * 1000 AS expire, lax, name, next_run, NOW() AS now, notes, priority,
@@ -300,7 +300,7 @@ export class PgBackend {
       ...values
     );
 
-    return {total: count.first.count, jobs};
+    return {total: count.first!.count, jobs};
   }
 
   /**
@@ -374,7 +374,7 @@ export class PgBackend {
   async lock(name: string, duration: number, options: LockOptions = {}): Promise<boolean> {
     const limit = options.limit ?? 1;
     const results = await this.pg.query<LockResult>`SELECT * FROM minion_lock(${name}, ${duration / 1000}, ${limit})`;
-    return results.first.minion_lock;
+    return results.first!.minion_lock;
   }
 
   /**
@@ -417,7 +417,7 @@ export class PgBackend {
         ON CONFLICT(id) DO UPDATE SET notified = now(), status = ${status}
         RETURNING id
     `;
-    return results.first.id;
+    return results.first!.id;
   }
 
   /**
@@ -532,7 +532,7 @@ export class PgBackend {
     args: MinionArgs = [],
     options: ScheduleOptions = {}
   ): Promise<MinionScheduleId> {
-    const now = (await this.pg.query<NowResult>`SELECT NOW() AS now`).first.now;
+    const now = (await this.pg.query<NowResult>`SELECT NOW() AS now`).first!.now;
     const next = nextCronTime(cron, now);
 
     // Stored in seconds to stay compatible with Perl Minion
@@ -563,7 +563,7 @@ export class PgBackend {
       task
     );
 
-    return results.first.id;
+    return results.first!.id;
   }
 
   /**
@@ -590,7 +590,7 @@ export class PgBackend {
       ) AS j
     `;
 
-    const stats = results.first;
+    const stats = results.first!;
     stats.inactive_workers = stats.workers - stats.active_workers;
     return stats;
   }
@@ -628,7 +628,7 @@ export class PgBackend {
   async update(): Promise<void> {
     const pg = this.pg;
 
-    const version = (await pg.query<ServerVersionResult>`SHOW server_version_num`).first.server_version_num;
+    const version = (await pg.query<ServerVersionResult>`SHOW server_version_num`).first!.server_version_num;
     if (version < 130000) throw new Error('PostgreSQL 13 or later is required');
 
     const migrations = pg.migrations;
@@ -669,7 +669,7 @@ export class PgBackend {
       task
     );
 
-    return results.first.id;
+    return results.first!.id;
   }
 
   async _setPaused(name: string, paused: boolean): Promise<boolean> {
@@ -716,7 +716,7 @@ export class PgBackend {
     `;
 
     if (results.length <= 0) return false;
-    return state === 'failed' ? this._autoRetryJob(id, retries, results.first.attempts, results.first.task) : true;
+    return state === 'failed' ? this._autoRetryJob(id, retries, results.first!.attempts, results.first!.task) : true;
   }
 }
 

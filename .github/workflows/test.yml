@@ -1,7 +1,9 @@
-name: Linux
-on: [push, pull_request, workflow_dispatch]
+name: test
+on: [push, pull_request, workflow_dispatch, workflow_call]
+permissions:
+  contents: read
 jobs:
-  test:
+  linux:
     name: Node ${{ matrix.node-version }} and ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     services:
@@ -24,9 +26,13 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
-      - name: npm install
-        run: npm i
+          cache: npm
+      # Node 22 ships npm 10, which disagrees with npm 11 about package-lock.json
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - name: npm ci
+        run: npm ci
       - name: npm test
-        run: npm run test
+        run: npm test
         env:
           TEST_ONLINE: postgresql://postgres:postgres@/postgres

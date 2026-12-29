@@ -1,11 +1,12 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import {setTimeout} from 'node:timers/promises';
 import Minion from '../src/minion.ts';
 import Pg from '@mojojs/pg';
-import t from 'tap';
 
 const skip = process.env.TEST_ONLINE === undefined ? {skip: 'set TEST_ONLINE to enable this test'} : {};
 
-t.test('Worker', skip, async t => {
+test('Worker', skip, async t => {
   // Isolate tests
   const pg = new Pg(process.env.TEST_ONLINE, {searchPath: ['minion_worker_test']});
   await pg.query`DROP SCHEMA IF EXISTS minion_worker_test CASCADE`;
@@ -19,16 +20,16 @@ t.test('Worker', skip, async t => {
   });
 
   const worker = await minion.worker().start();
-  t.equal(worker.isRunning, true);
+  assert.equal(worker.isRunning, true);
 
-  await t.test('Wait for jobs', async t => {
+  await t.test('Wait for jobs', async () => {
     const id = await minion.enqueue('test');
     const result = await minion.result(id, {interval: 500});
-    t.equal(result.state, 'finished');
-    t.same(result.notes, {test: 'pass'});
+    assert.equal(result.state, 'finished');
+    assert.deepEqual(result.notes, {test: 'pass'});
   });
 
-  await t.test('Task limits', async t => {
+  await t.test('Task limits', async () => {
     let running = 0;
     let maxRunning = 0;
     const releases = [];
@@ -49,18 +50,18 @@ t.test('Worker', skip, async t => {
     const fast = await minion.enqueue('fast', [], {queue: 'limits'});
 
     // Other tasks are not blocked by the limit
-    t.equal((await minion.result(fast, {interval: 100})).state, 'finished');
+    assert.equal((await minion.result(fast, {interval: 100})).state, 'finished');
 
     // Only one slow job at a time (and the event loop keeps running while the limit is reached)
     for (let i = 0; i < 3; i++) {
       while (releases.length === 0) await setTimeout(50);
       await setTimeout(300);
-      t.equal(running, 1);
+      assert.equal(running, 1);
       releases.shift()();
     }
-    for (const id of ids) t.equal((await minion.result(id, {interval: 100})).state, 'finished');
-    t.equal(maxRunning, 1);
-    t.equal((await (await minion.job(disabled)).info()).state, 'inactive');
+    for (const id of ids) assert.equal((await minion.result(id, {interval: 100})).state, 'finished');
+    assert.equal(maxRunning, 1);
+    assert.equal((await (await minion.job(disabled)).info()).state, 'inactive');
     await limited.stop();
 
     // All tasks have reached their limits (worker must wait without blocking the event loop)
@@ -70,16 +71,16 @@ t.test('Worker', skip, async t => {
     const id2 = await minion.enqueue('slow', [], {queue: 'limits'});
     while (releases.length === 0) await setTimeout(50);
     await setTimeout(300);
-    t.equal(running, 1);
+    assert.equal(running, 1);
     releases.shift()();
     while (releases.length === 0) await setTimeout(50);
     releases.shift()();
-    t.equal((await minion.result(id, {interval: 100})).state, 'finished');
-    t.equal((await minion.result(id2, {interval: 100})).state, 'finished');
+    assert.equal((await minion.result(id, {interval: 100})).state, 'finished');
+    assert.equal((await minion.result(id2, {interval: 100})).state, 'finished');
     await allLimited.stop();
   });
 
-  await t.test('Dispatch schedules', async t => {
+  await t.test('Dispatch schedules', async () => {
     const status = {dequeueTimeout: 100, dispatchInterval: 100, queues: ['scheduled']};
     const dispatcher = await minion.worker({status}).start();
     const id = await minion.schedule('every_minute', '* * * * *', 'test', [], {queue: 'scheduled'});
@@ -90,17 +91,17 @@ t.test('Worker', skip, async t => {
       await setTimeout(50);
     }
     const result = await minion.result(info.last_job, {interval: 100});
-    t.equal(result.state, 'finished');
-    t.equal(result.queue, 'scheduled');
-    t.same(result.notes, {test: 'pass'});
-    t.ok(info.next_run > info.last_run);
+    assert.equal(result.state, 'finished');
+    assert.equal(result.queue, 'scheduled');
+    assert.deepEqual(result.notes, {test: 'pass'});
+    assert.ok(info.next_run > info.last_run);
 
     await dispatcher.stop();
   });
 
-  t.equal(worker.isRunning, true);
+  assert.equal(worker.isRunning, true);
   await worker.stop();
-  t.equal(worker.isRunning, false);
+  assert.equal(worker.isRunning, false);
 
   // Clean up once we are done
   await pg.query`DROP SCHEMA minion_worker_test CASCADE`;

@@ -1,5 +1,7 @@
 name: UI
-on: [push, pull_request, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch, workflow_call]
+permissions:
+  contents: read
 jobs:
   test:
     name: Playwright
@@ -19,8 +21,9 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 24.x
-      - name: npm install
-        run: npm i
+          cache: npm
+      - name: npm ci
+        run: npm ci
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
       - name: npm run test:ui

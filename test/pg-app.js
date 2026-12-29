@@ -1,11 +1,11 @@
+import test from 'node:test';
 import {minionPlugin} from '../src/minion.ts';
 import mojo from '@mojojs/core';
 import Pg from '@mojojs/pg';
-import t from 'tap';
 
 const skip = process.env.TEST_ONLINE === undefined ? {skip: 'set TEST_ONLINE to enable this test'} : {};
 
-t.test('App', skip, async t => {
+test('App', skip, async t => {
   // Isolate tests
   const pg = new Pg(process.env.TEST_ONLINE, {searchPath: ['minion_app_test']});
   await pg.query`DROP SCHEMA IF EXISTS minion_app_test CASCADE`;
@@ -35,7 +35,8 @@ t.test('App', skip, async t => {
     await ctx.render({text: `${info.result}`});
   });
 
-  const ua = await app.newTestUserAgent({tap: t});
+  const ua = await app.newTestUserAgent();
+  t.after(() => ua.stop());
 
   await t.test('Perform jobs automatically', async () => {
     (await ua.getOk('/add', {form: {first: 1, second: 2}})).statusIs(200);
@@ -51,8 +52,6 @@ t.test('App', skip, async t => {
     (await ua.getOk('/result', {form: {id: first}})).statusIs(200).bodyIs('5');
     (await ua.getOk('/result', {form: {id: second}})).statusIs(200).bodyIs('9');
   });
-
-  await ua.stop();
 
   // Clean up once we are done
   await pg.query`DROP SCHEMA minion_app_test CASCADE`;

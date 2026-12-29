@@ -1,13 +1,11 @@
 {
   "type": "module",
   "scripts": {
-    "test": "tap --no-coverage test/*.js"
+    "test": "node --test test/*.js"
   },
   "dependencies": {
-    "@mojojs/core": "^1.20.0",
-    "@minionjs/core": "^0.0.1"
-  },
-  "devDependencies": {
-    "tap": "16.3.0"
+    "@minionjs/core": "^4.0.0",
+    "@mojojs/core": "^6.1.0",
+    "@mojojs/pg": "^3.0.0"
   }
 }

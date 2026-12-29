@@ -123,7 +123,7 @@ the `minion.stuckAfter` property. So an admin can take a look and resolve the is
 
 This distribution also contains a great example application you can use for inspiration. The
 [link checker](https://github.com/mojolicious/minion.js/tree/main/examples/linkcheck) will show you how to integrate
-background jobs into well-structured [mojo.js](https://mojojs.org) applications.
+background jobs into well-structured [mojo.js](https://mojolicious.github.io/mojo.js/) applications.
 
 ## API
 
@@ -632,8 +632,8 @@ worker.addCommand('my_command', async (worker, ...args) => {
 background tasks without having to start a real worker process.
 
 ```js
+import assert from 'node:assert/strict';
 import Minion from '@minionjs/core';
-import t from 'tap';
 
 const minion = new Minion('postgres://user:password@localhost:5432/test');
 await minion.update();
@@ -644,7 +644,7 @@ minion.addTask('add', async (job, a, b) => {
 
 const id = await minion.enqueue('add', [1, 1]);
 await minion.performJobs();
-t.equal((await (await minion.job(id)).info()).result, 2);
+assert.equal((await (await minion.job(id)).info()).result, 2);
 ```
 
 ### Utilities
@@ -675,8 +675,8 @@ const parsed = util.parseCron('*/5 * * * *');
 
 ### mojo.js
 
-You can use Minion as a standalone job queue, or integrate it into [mojo.js](https://mojojs.org) applications with
-`minionPlugin`.
+You can use Minion as a standalone job queue, or integrate it into
+[mojo.js](https://mojolicious.github.io/mojo.js/) applications with `minionPlugin`.
 
 ```js
 import {minionPlugin} from '@minionjs/core';
@@ -778,7 +778,7 @@ WantedBy=multi-user.target
 
 ## Installation
 
-All you need is Node.js 22.18.0 (or newer).
+All you need is Node.js 22.19.0 (or newer).
 
 ```
 $ npm install @minionjs/core
@@ -801,6 +801,9 @@ its own browser tests, which require a PostgreSQL database and [Playwright](http
 $ npx playwright install chromium
 $ TEST_ONLINE=postgresql://postgres@/test npm run test:ui
 ```
+
+To make a release, add a `CHANGELOG.md` entry, set the version in `package.json`, commit, then push the tag `vX.Y.Z`.
+GitHub Actions will publish the package to npm.
 
 ## Support
 

@@ -16,28 +16,30 @@
   "bugs": {
     "url": "https://github.com/mojolicious/minion.js/issues"
   },
-  "homepage": "https://mojojs.org",
+  "homepage": "https://mojolicious.github.io/mojo.js/",
   "scripts": {
     "bench": "node examples/minion-bench.js",
-    "build": "npx tsc -p tsconfig.json && npm run build:assets",
-    "check": "npx tsc --noEmit -p tsconfig.json",
-    "clean": "rm -rf lib vendor/public/minion/app",
-    "coverage": "npm run build:assets && tap build && c8 tap --disable-coverage --allow-empty-coverage test/*.js",
-    "coverage:ci": "npm run build:assets && tap build && c8 --reporter lcovonly tap --disable-coverage --allow-empty-coverage test/*.js",
-    "lint": "eslint",
-    "lint:fix": "npm run lint -- --fix",
-    "prepublishOnly": "npm run clean && npm run build",
-    "publish:minor": "npm version minor && npm publish",
-    "publish:patch": "npm version patch && npm publish",
-    "test": "npm run build:assets && tap build && tap --disable-coverage --allow-empty-coverage test/*.js",
-    "check:package": "sh test/support/package/check.sh",
+    "build": "tsc -p tsconfig.json && npm run build:assets",
     "build:assets": "vite build",
-    "watch:assets": "vite build --watch",
-    "test:ui": "npm run build:assets && tap --disable-coverage --allow-empty-coverage test/ui/*.js"
+    "check": "tsc --noEmit -p tsconfig.json",
+    "check:package": "sh test/support/package/check.sh",
+    "clean": "rm -rf lib vendor/public/minion/app",
+    "coverage": "npm run build:assets && c8 node --test test/*.js",
+    "coverage:ci": "npm run build:assets && c8 --reporter lcovonly node --test test/*.js",
+    "lint": "eslint",
+    "lint:fix": "eslint --fix",
+    "prepublishOnly": "npm run clean && npm run build",
+    "test": "npm run build:assets && node --test test/*.js",
+    "test:ui": "npm run build:assets && node --test test/ui/*.js",
+    "watch:assets": "vite build --watch"
   },
-  "exports": "./lib/minion.js",
-  "types": "./lib/minion.d.ts",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/minion.d.ts",
+      "default": "./lib/minion.js"
+    }
+  },
   "files": [
     "lib/",
     "migrations/",
@@ -47,6 +49,7 @@
     "@eslint/js": "^10.0.1",
     "@fortawesome/fontawesome-free": "^7.3.1",
     "@types/node": "^26.0.1",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@vitejs/plugin-vue": "^6.1.1",
     "bootstrap": "^5.3.9",
     "c8": "^12.0.0",
@@ -62,26 +65,20 @@
     "globals": "^17.6.0",
     "playwright": "^1.65.2",
     "prettier": "^3.8.3",
-    "tap": "^21.8.0",
-    "typescript": "^6.0.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.59.2",
     "vite": "^8.4.1",
     "vue": "^3.5.46",
     "vue-router": "^5.6.0"
   },
   "engines": {
-    "node": ">= 22.18"
+    "node": ">= 22.19"
   },
   "dependencies": {
-    "@mojojs/core": "^2.0.0",
-    "@mojojs/path": "^1.7.0",
-    "@mojojs/pg": "^2.0.0",
-    "@mojojs/util": "^1.6.7",
+    "@mojojs/core": "^6.1.0",
+    "@mojojs/path": "^6.1.0",
+    "@mojojs/pg": "^3.0.0",
+    "@mojojs/util": "^6.1.0",
     "js-yaml": "^5.5.0"
-  },
-  "tap": {
-    "plugin": [
-      "!@tapjs/typescript"
-    ]
   }
 }

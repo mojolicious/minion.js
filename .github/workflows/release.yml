@@ -1,0 +1,59 @@
+# One-time setup for npm trusted publishing (OIDC), no NPM_TOKEN secret is needed:
+#   1. GitHub: Settings -> Environments -> New environment "npm" (optionally limited to the tag pattern "v*")
+#   2. npmjs.com: package @minionjs/core -> Settings -> Trusted Publisher -> GitHub Actions, with organization
+#      "mojolicious", repository "minion.js", workflow filename "release.yml" and environment "npm". Under "Allowed
+#      actions" also allow "npm publish", new trusted publishers can only stage a release without it (403 "OIDC
+#      permission denied for this action")
+#   3. Optional, after the first release worked: Settings -> Publishing access -> "Require two-factor authentication
+#      and disallow tokens"
+# To release, add a "## vX.Y.Z (date)" section to CHANGELOG.md, set the version in package.json, commit, then push
+# the tag vX.Y.Z.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  ui:
+    uses: ./.github/workflows/ui.yml
+  publish:
+    needs: [test, ui]
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@minionjs/core
+    permissions:
+      # npm trusted publishing (OIDC), no token needed and provenance is added automatically
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@latest
+      - name: npm ci
+        run: npm ci
+      - name: Check that the tag matches the version of the package
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: Check that there is a changelog entry
+        run: node scripts/changelog.js "${GITHUB_REF_NAME#v}"
+      - name: Publish package
+        run: npm publish --access public
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create GitHub release with the changelog section
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/changelog.js "${GITHUB_REF_NAME#v}" > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md

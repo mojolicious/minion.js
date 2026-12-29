@@ -6,7 +6,7 @@ import globals from 'globals';
 import {config, configs as tseslintConfigs} from 'typescript-eslint';
 
 export default config(
-  {ignores: ['lib/**', 'node_modules/**', 'examples/**', 'vendor/**']},
+  {ignores: ['lib/**', 'node_modules/**', 'coverage/**', 'examples/**', 'vendor/**']},
   js.configs.recommended,
   tseslintConfigs.recommended,
   importXConfigs.recommended,

@@ -1,5 +1,6 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import {assertNoConsoleErrors, launchUi, skipUnlessOnline} from './lib/ui.js';
-import t from 'tap';
 
 const tile = (page, label) => page.locator('.minion-tile', {hasText: label});
 const value = (page, label) => tile(page, label).locator('.minion-tile-value').innerText();
@@ -63,23 +64,23 @@ function worker(jobs, spare, {age = 0, busy = [], host} = {}) {
 const gauge = page => tile(page, 'Job slots');
 const details = page => gauge(page).locator('#slot-gauge').getAttribute('aria-label');
 
-t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
+test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
   const {page, url, errorLogs, teardown} = await launchUi('minion_ui_dashboard');
 
   try {
-    await t.test('Numbers', async t => {
+    await t.test('Numbers', async () => {
       await page.goto(url);
-      t.equal(await page.title(), 'Minion - Dashboard', 'right title');
+      assert.equal(await page.title(), 'Minion - Dashboard', 'right title');
       await tile(page, 'Processed jobs').getByText('3', {exact: true}).waitFor();
-      t.equal(await value(page, 'Processed jobs'), '3', 'processed jobs');
-      t.equal(await value(page, 'Delayed jobs'), '1', 'delayed jobs');
+      assert.equal(await value(page, 'Processed jobs'), '3', 'processed jobs');
+      assert.equal(await value(page, 'Delayed jobs'), '1', 'delayed jobs');
       await tile(page, 'Next schedule').locator('.minion-schedule-lit').waitFor();
-      t.match(
+      assert.match(
         await tile(page, 'Next schedule').getAttribute('title'),
         /^(hourly_sync|daily_cleanup) at \d\d:\d\d$/,
         'next schedule in the tooltip'
       );
-      t.match(await value(page, 'Next schedule'), /^\d\d:\d\d$/, 'within the hour');
+      assert.match(await value(page, 'Next schedule'), /^\d\d:\d\d$/, 'within the hour');
 
       const context = page.context();
       const soon = await context.newPage();
@@ -99,10 +100,14 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
       );
       await soon.goto(url);
       await tile(soon, 'Next schedule').locator('.minion-schedule-lit').waitFor();
-      t.match(await tile(soon, 'Next schedule').getAttribute('title'), /^sync at \d\d:\d\d$/, 'paused one skipped');
-      t.equal(await value(soon, 'Next schedule'), '02:05', 'countdown');
+      assert.match(
+        await tile(soon, 'Next schedule').getAttribute('title'),
+        /^sync at \d\d:\d\d$/,
+        'paused one skipped'
+      );
+      assert.equal(await value(soon, 'Next schedule'), '02:05', 'countdown');
       await soon.clock.runFor(1000);
-      t.equal(await value(soon, 'Next schedule'), '02:04', 'ticks');
+      assert.equal(await value(soon, 'Next schedule'), '02:04', 'ticks');
       await soon.close();
 
       // Longer waits light up the hour digits, and past 99 hours the display switches to days
@@ -118,8 +123,8 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         );
         await later.goto(url);
         await tile(later, 'Next schedule').locator('.minion-schedule-lit').waitFor();
-        t.equal(await value(later, 'Next schedule'), countdown, `countdown of ${countdown}`);
-        t.match(await tile(later, 'Next schedule').getAttribute('title'), title, `tooltip for ${countdown}`);
+        assert.equal(await value(later, 'Next schedule'), countdown, `countdown of ${countdown}`);
+        assert.match(await tile(later, 'Next schedule').getAttribute('title'), title, `tooltip for ${countdown}`);
         await later.close();
       }
 
@@ -127,38 +132,36 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
       await none.route(/\/api\/schedules/, route => route.fulfill({json: {schedules: [], total: 0}}));
       await none.goto(url);
       await tile(none, 'Next schedule').getByText('None').waitFor();
-      t.pass('no schedules');
       await none.close();
     });
 
-    await t.test('Activity', async t => {
+    await t.test('Activity', async () => {
       const history = tile(page, 'past 24 hours');
       await history.locator('.minion-history-bar').first().waitFor();
-      t.equal(await history.locator('.minion-history-bar').count(), 24, 'one bar per hour of the last day');
-      t.equal(await history.locator('.minion-activity-total').innerText(), '3', 'jobs processed in the last day');
-      t.equal(await history.locator('.minion-activity-bar').count(), 1, 'jobs processed in one hour');
+      assert.equal(await history.locator('.minion-history-bar').count(), 24, 'one bar per hour of the last day');
+      assert.equal(await history.locator('.minion-activity-total').innerText(), '3', 'jobs processed in the last day');
+      assert.equal(await history.locator('.minion-activity-bar').count(), 1, 'jobs processed in one hour');
 
       const bar = history.locator('.minion-history-bar').last();
-      t.match(await bar.getAttribute('aria-label'), /^\d\d:00: 2 finished, 1 failed$/, 'last hour');
+      assert.match(await bar.getAttribute('aria-label'), /^\d\d:00: 2 finished, 1 failed$/, 'last hour');
       await bar.hover();
-      t.match(await page.locator('.minion-chart-tooltip').innerText(), /2 finished, 1 failed/, 'tooltip');
+      assert.match(await page.locator('.minion-chart-tooltip').innerText(), /2 finished, 1 failed/, 'tooltip');
 
       const backlog = tile(page, 'Backlog');
-      t.equal(await backlog.locator('.minion-activity-total').innerText(), '26', 'jobs waiting to be processed');
+      assert.equal(await backlog.locator('.minion-activity-total').innerText(), '26', 'jobs waiting to be processed');
       await page.waitForFunction(() => document.querySelector('#backlog-chart path').getAttribute('d') !== '');
-      t.pass('backlog chart is rendered');
     });
 
-    await t.test('Job slots', async t => {
+    await t.test('Job slots', async () => {
       await page.goto(url);
       await gauge(page).getByText('/ 4').waitFor();
-      t.equal(await value(page, 'Job slots'), '1 / 4', 'one of four slots busy');
-      t.equal(await gauge(page).locator('.minion-slot-segment').count(), 5, 'one segment per slot');
-      t.equal(await gauge(page).locator('.minion-slot-lit').count(), 1, 'one segment lit');
-      t.equal(await gauge(page).locator('.minion-slot-extra').count(), 1, 'one spare segment');
+      assert.equal(await value(page, 'Job slots'), '1 / 4', 'one of four slots busy');
+      assert.equal(await gauge(page).locator('.minion-slot-segment').count(), 5, 'one segment per slot');
+      assert.equal(await gauge(page).locator('.minion-slot-lit').count(), 1, 'one segment lit');
+      assert.equal(await gauge(page).locator('.minion-slot-extra').count(), 1, 'one spare segment');
       const description = '1 of 4 slots busy, 1 spare, 2 workers on 1 host';
-      t.equal(await details(page), description, 'label');
-      t.equal(await gauge(page).getAttribute('title'), description, 'tooltip');
+      assert.equal(await details(page), description, 'label');
+      assert.equal(await gauge(page).getAttribute('title'), description, 'tooltip');
 
       const context = page.context();
       const fleet = await slots(
@@ -167,22 +170,26 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         Array.from({length: 100}, () => worker(4, 1)),
         [380]
       );
-      t.equal(await value(fleet, 'Job slots'), '380 / 400', 'fleet');
-      t.equal(await fleet.locator('.minion-slot-segment').count(), 2, 'continuous arc');
-      t.equal(await fleet.locator('.minion-slot-tile.minion-slot-saturated').count(), 1, 'saturated');
-      t.equal(await fleet.locator('.minion-slot-fill').getAttribute('stroke-dasharray'), '76 100', 'fill');
+      assert.equal(await value(fleet, 'Job slots'), '380 / 400', 'fleet');
+      assert.equal(await fleet.locator('.minion-slot-segment').count(), 2, 'continuous arc');
+      assert.equal(await fleet.locator('.minion-slot-tile.minion-slot-saturated').count(), 1, 'saturated');
+      assert.equal(await fleet.locator('.minion-slot-fill').getAttribute('stroke-dasharray'), '76 100', 'fill');
       await fleet.close();
 
       const stale = await slots(context, url, [worker(8, 0), worker(4, 1, {age: 3600})], [7, 12]);
-      t.equal(await value(stale, 'Job slots'), '12 / 8', 'real number shown, missing worker excluded');
-      t.equal(await stale.locator('.minion-slot-segment').count(), 8, 'no spare segments');
-      t.equal(await stale.locator('.minion-slot-lit').count(), 8, 'clamped');
-      t.equal(await details(stale), '12 of 8 slots busy, 2 workers on 2 hosts, 1 stale', 'no spare, one stale worker');
+      assert.equal(await value(stale, 'Job slots'), '12 / 8', 'real number shown, missing worker excluded');
+      assert.equal(await stale.locator('.minion-slot-segment').count(), 8, 'no spare segments');
+      assert.equal(await stale.locator('.minion-slot-lit').count(), 8, 'clamped');
+      assert.equal(
+        await details(stale),
+        '12 of 8 slots busy, 2 workers on 2 hosts, 1 stale',
+        'no spare, one stale worker'
+      );
       await stale.close();
 
       const burst = await slots(context, url, [worker(4, 1)], [0, 2, 3, 1, 0]);
-      t.equal(await value(burst, 'Job slots'), '0 / 4', 'idle after burst');
-      t.match(
+      assert.equal(await value(burst, 'Job slots'), '0 / 4', 'idle after burst');
+      assert.match(
         await details(burst),
         /^0 of 4 slots busy, 1 spare, 1 worker on 1 host, peak 3 at \d\d:\d\d$/,
         'peak of the burst'
@@ -190,28 +197,28 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
       await burst.close();
 
       const quiet = await slots(context, url, [worker(4, 1)], [0]);
-      t.equal(await value(quiet, 'Job slots'), '0 / 4', 'idle');
-      t.equal(await details(quiet), '0 of 4 slots busy, 1 spare, 1 worker on 1 host', 'no peak');
+      assert.equal(await value(quiet, 'Job slots'), '0 / 4', 'idle');
+      assert.equal(await details(quiet), '0 of 4 slots busy, 1 spare, 1 worker on 1 host', 'no peak');
       const total = name => tile(quiet, name).locator('.minion-activity-total').innerText();
-      t.equal(await total('Running tasks'), '0', 'no tasks running');
-      t.equal(await total('Longest running'), 'Idle', 'nothing running');
+      assert.equal(await total('Running tasks'), '0', 'no tasks running');
+      assert.equal(await total('Longest running'), 'Idle', 'nothing running');
       await quiet.close();
 
       const live = await slots(context, url, [worker(4, 1)], [0, 1, 2, 2, 2]);
-      t.equal(live.workerRequests, 3, 'refreshed only while active jobs change');
+      assert.equal(live.workerRequests, 3, 'refreshed only while active jobs change');
       await live.close();
 
       const swapped = await slots(context, url, [worker(4, 1)], [1, 1, 1, 1], [0, 0, 1, 1]);
-      t.equal(swapped.workerRequests, 2, 'refreshed when a job ends just as another one starts');
+      assert.equal(swapped.workerRequests, 2, 'refreshed when a job ends just as another one starts');
       await swapped.close();
 
       const none = await slots(context, url, [], [0]);
-      t.equal(await value(none, 'Job slots'), 'None', 'no workers');
-      t.equal(await none.locator('.minion-slot-segment').count(), 2, 'empty arc');
+      assert.equal(await value(none, 'Job slots'), 'None', 'no workers');
+      assert.equal(await none.locator('.minion-slot-segment').count(), 2, 'empty arc');
       await none.close();
     });
 
-    await t.test('Running tasks', async t => {
+    await t.test('Running tasks', async () => {
       const tasks = page => tile(page, 'Running tasks');
       const longest = page => tile(page, 'Longest running');
       const names = page => tasks(page).locator('.minion-tasks-name').allInnerTexts();
@@ -219,18 +226,16 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
 
       await page.goto(url);
       await tasks(page).locator('.minion-tasks-row').first().waitFor();
-      t.equal(await tasks(page).locator('.minion-activity-total').innerText(), '1', 'one task running');
-      t.same(await names(page), ['test'], 'task of the running job');
-      t.same(await counts(page), ['1'], 'one job');
-      t.match(await longest(page).locator('.minion-activity-total').innerText(), /^\d+(s|m \d+s)$/, 'run time');
+      assert.equal(await tasks(page).locator('.minion-activity-total').innerText(), '1', 'one task running');
+      assert.deepEqual(await names(page), ['test'], 'task of the running job');
+      assert.deepEqual(await counts(page), ['1'], 'one job');
+      assert.match(await longest(page).locator('.minion-activity-total').innerText(), /^\d+(s|m \d+s)$/, 'run time');
       const oneRow = (await tasks(page).boundingBox()).height;
       await longest(page).locator('.minion-tasks-row').click();
       await page.waitForURL(/\/jobs\?id=4$/);
-      t.pass('row opens its job');
       await page.goto(url);
       await tasks(page).locator('.minion-tasks-row').click();
       await page.waitForURL(/\/jobs\?state=active&task=test$/);
-      t.pass('row opens the running jobs of the task');
 
       // Running jobs of mocked workers, every requested job id is recorded
       const context = page.context();
@@ -267,28 +272,32 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         job(8, 'gamma', 12),
         job(9, 'zeta', 13)
       ]);
-      t.equal(await tasks(many).locator('.minion-activity-total').innerText(), '6', 'six tasks');
-      t.same(await names(many), ['alpha', 'beta', 'delta', long, '2 other tasks'], 'busiest first');
-      t.same(await counts(many), ['3', '2', '1', '1', '2'], 'jobs per task');
-      t.equal(await tasks(many).locator('.minion-tasks-other .minion-tasks-track').count(), 0, 'no bar for the rest');
+      assert.equal(await tasks(many).locator('.minion-activity-total').innerText(), '6', 'six tasks');
+      assert.deepEqual(await names(many), ['alpha', 'beta', 'delta', long, '2 other tasks'], 'busiest first');
+      assert.deepEqual(await counts(many), ['3', '2', '1', '1', '2'], 'jobs per task');
+      assert.equal(
+        await tasks(many).locator('.minion-tasks-other .minion-tasks-track').count(),
+        0,
+        'no bar for the rest'
+      );
 
       // Long task names are clipped inside their column, so the bars of all rows still line up
       const clipped = await tasks(many)
         .locator('.minion-tasks-name', {hasText: long})
         .evaluate(name => name.scrollWidth > name.clientWidth);
-      t.ok(clipped, 'long task name clipped');
+      assert.ok(clipped, 'long task name clipped');
       const starts = await tasks(many)
         .locator('.minion-tasks-track')
         .evaluateAll(tracks => tracks.map(track => track.getBoundingClientRect().left));
-      t.equal(new Set(starts).size, 1, 'bars of all rows line up');
-      t.equal(await longest(many).locator('.minion-tasks-row').count(), 5, 'five longest jobs');
-      t.equal((await tasks(many).boundingBox()).height, oneRow, 'same height for one and five rows');
-      t.equal(await longest(many).locator('.minion-activity-total').innerText(), '2m 5s', 'longest run time');
+      assert.equal(new Set(starts).size, 1, 'bars of all rows line up');
+      assert.equal(await longest(many).locator('.minion-tasks-row').count(), 5, 'five longest jobs');
+      assert.equal((await tasks(many).boundingBox()).height, oneRow, 'same height for one and five rows');
+      assert.equal(await longest(many).locator('.minion-activity-total').innerText(), '2m 5s', 'longest run time');
       await many.clock.runFor(1000);
-      t.equal(await longest(many).locator('.minion-activity-total').innerText(), '2m 6s', 'ticks');
+      assert.equal(await longest(many).locator('.minion-activity-total').innerText(), '2m 6s', 'ticks');
       await Promise.all([many.waitForRequest(/\/api\/workers/), many.clock.runFor(60000)]);
       await many.waitForTimeout(100);
-      t.same(
+      assert.deepEqual(
         many.requested.flat().sort((a, b) => a - b),
         [1, 2, 3, 4, 5, 6, 7, 8, 9],
         'every job fetched once'
@@ -308,35 +317,39 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
       await Promise.all([few.waitForRequest(/\/api\/workers/), few.clock.runFor(60000)]);
       await longest(few).locator('.minion-tasks-recent').first().waitFor();
       const recentRows = page => page.locator('.minion-tasks-recent');
-      t.same(
+      assert.deepEqual(
         await longest(few).locator('.minion-tasks-name').allInnerTexts(),
         ['alpha', 'beta', 'alpha'],
         'running job first, then the last finished ones'
       );
-      t.same(
+      assert.deepEqual(
         await recentRows(longest(few)).locator('.minion-tasks-value').allInnerTexts(),
         ['1m 30s', '40s'],
         'final run times'
       );
-      t.same(
+      assert.deepEqual(
         await recentRows(longest(few)).evaluateAll(rows => rows.map(row => getComputedStyle(row).opacity)),
         ['0.6', '0.5'],
         'fading towards the end'
       );
-      t.same(
+      assert.deepEqual(
         await recentRows(longest(few))
           .locator('.minion-tasks-bar')
           .evaluateAll(bars => bars.map(bar => getComputedStyle(bar, '::after').display)),
         ['none', 'none'],
         'no glint for finished jobs'
       );
-      t.same(await names(few), ['alpha', 'beta'], 'tasks still running are not repeated');
-      t.same(await counts(few), ['1'], 'no count for finished tasks');
-      t.equal(await recentRows(tasks(few)).locator('.minion-tasks-track').count(), 0, 'no bar for finished tasks');
-      t.match(await recentRows(tasks(few)).getAttribute('href'), /\/jobs\?task=beta$/, 'opens the jobs of the task');
+      assert.deepEqual(await names(few), ['alpha', 'beta'], 'tasks still running are not repeated');
+      assert.deepEqual(await counts(few), ['1'], 'no count for finished tasks');
+      assert.equal(await recentRows(tasks(few)).locator('.minion-tasks-track').count(), 0, 'no bar for finished tasks');
+      assert.match(
+        await recentRows(tasks(few)).getAttribute('href'),
+        /\/jobs\?task=beta$/,
+        'opens the jobs of the task'
+      );
       await Promise.all([few.waitForRequest(/\/api\/workers/), few.clock.runFor(60000)]);
       await few.waitForTimeout(100);
-      t.same(
+      assert.deepEqual(
         few.requested,
         [
           [1, 2, 3, 4],
@@ -353,17 +366,17 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         await Promise.all([few.waitForRequest(/\/api\/workers/), few.clock.runFor(60000)]);
         await few.waitForTimeout(100);
       }
-      t.same(
+      assert.deepEqual(
         await recentRows(longest(few)).locator('.minion-tasks-name').allInnerTexts(),
         ['alpha', 'alpha', 'alpha', 'alpha'],
         'longest running shows the last jobs'
       );
-      t.same(await names(few), ['alpha', 'beta'], 'running tasks still shows the other task');
+      assert.deepEqual(await names(few), ['alpha', 'beta'], 'running tasks still shows the other task');
       await few.close();
 
       const fleet = await running(Array.from({length: 250}, (_, i) => job(i + 1, 'bulk', i)));
       await tasks(fleet).getByText('250').waitFor();
-      t.same(
+      assert.deepEqual(
         fleet.requested.map(ids => ids.length),
         [100, 100, 50],
         'job ids requested in chunks'
@@ -371,12 +384,12 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
       await fleet.close();
     });
 
-    await t.test('Throughput', async t => {
+    await t.test('Throughput', async () => {
       const context = page.context();
 
       const idle = await simulate(context, url, [{in: 0, out: 0}], 2);
-      t.equal(await throughput(idle).locator('.minion-activity-total').innerText(), 'Idle', 'nothing happening');
-      t.equal(await throughput(idle).locator('.minion-throughput-rate-in').count(), 0, 'no rates while idle');
+      assert.equal(await throughput(idle).locator('.minion-activity-total').innerText(), 'Idle', 'nothing happening');
+      assert.equal(await throughput(idle).locator('.minion-throughput-rate-in').count(), 0, 'no rates while idle');
       const idleHeader = (await throughput(idle).locator('.minion-activity-header').boundingBox()).height;
       await idle.close();
 
@@ -389,10 +402,10 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         ],
         3
       );
-      t.equal(await throughput(busy).locator('.minion-throughput-rate-in').textContent(), '10/s', 'jobs enqueued');
-      t.equal(await throughput(busy).locator('.minion-throughput-rate-out').textContent(), '9.0/s', 'jobs done');
+      assert.equal(await throughput(busy).locator('.minion-throughput-rate-in').textContent(), '10/s', 'jobs enqueued');
+      assert.equal(await throughput(busy).locator('.minion-throughput-rate-out').textContent(), '9.0/s', 'jobs done');
       const busyHeader = (await throughput(busy).locator('.minion-activity-header').boundingBox()).height;
-      t.equal(busyHeader, idleHeader, 'same header height while idle');
+      assert.equal(busyHeader, idleHeader, 'same header height while idle');
       await busy.close();
 
       const slow = await simulate(
@@ -404,7 +417,7 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         ],
         3
       );
-      t.equal(await throughput(slow).locator('.minion-throughput-rate-in').textContent(), '20/min', 'per minute');
+      assert.equal(await throughput(slow).locator('.minion-throughput-rate-in').textContent(), '20/min', 'per minute');
       await slow.close();
 
       const retried = await simulate(
@@ -416,7 +429,11 @@ t.test('Minion admin UI - dashboard', skipUnlessOnline, async t => {
         ],
         2
       );
-      t.equal(await throughput(retried).locator('.minion-throughput-rate-out').textContent(), '0/s', 'never negative');
+      assert.equal(
+        await throughput(retried).locator('.minion-throughput-rate-out').textContent(),
+        '0/s',
+        'never negative'
+      );
       await retried.close();
     });
 

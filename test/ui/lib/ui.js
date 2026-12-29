@@ -1,4 +1,5 @@
 // Admin UI with fixtures and a browser for every test file (must be torn down even if tests fail)
+import assert from 'node:assert/strict';
 import {minionPlugin, minionAdminPlugin} from '../../../src/minion.ts';
 import mojo, {Server} from '@mojojs/core';
 import Pg from '@mojojs/pg';
@@ -32,8 +33,8 @@ export async function launchUi(schema) {
 }
 
 export function assertNoConsoleErrors(t, errorLogs) {
-  for (const message of errorLogs) t.comment(`Unexpected console error: ${message.replace(/\s+/g, ' ')}`);
-  t.equal(errorLogs.length, 0, 'no console errors');
+  for (const message of errorLogs) t.diagnostic(`Unexpected console error: ${message.replace(/\s+/g, ' ')}`);
+  assert.equal(errorLogs.length, 0, 'no console errors');
 }
 
 // Data is loaded after navigation
